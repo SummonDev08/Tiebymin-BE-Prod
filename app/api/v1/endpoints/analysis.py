@@ -101,12 +101,10 @@ async def perform_full_analysis(
         created_result = result_repo.create(new_analysis_data)
         analysis_result_id = created_result.id
 
-        # Simpan file sementara
         temp_original_path = f"/tmp/{foto_wajah.filename}"
         with open(temp_original_path, "wb") as f:
             f.write(file_content)
 
-        # Upload original → dapat object_key
         original_key = upload_file(
             temp_original_path,
             object_name=f"{analysis_result_id}/face_original_{foto_wajah.filename}"
@@ -116,13 +114,12 @@ async def perform_full_analysis(
         photo_repo.create(UserPhotoCreate(
             analysis_result_id=analysis_result_id,
             photo_type="face_original",
-            file_path=original_key,              # simpan object_key
+            file_path=original_key,            
             original_filename=foto_wajah.filename,
             file_size=len(file_content),
             mime_type=foto_wajah.content_type
         ))
 
-        # Landmark + annotated
         annotated_bytes, blendshape_data = face_landmark_service.analyze_and_annotate(file_content)
         temp_annotated_path = f"/tmp/annotated_{foto_wajah.filename}.png"
         with open(temp_annotated_path, "wb") as f:
@@ -137,7 +134,7 @@ async def perform_full_analysis(
         photo_repo.create(UserPhotoCreate(
             analysis_result_id=analysis_result_id,
             photo_type="face_landmarked",
-            file_path=annotated_key,             # simpan object_key
+            file_path=annotated_key,        
             original_filename=f"annotated_{foto_wajah.filename}.png",
             file_size=len(annotated_bytes),
             mime_type="image/png",
