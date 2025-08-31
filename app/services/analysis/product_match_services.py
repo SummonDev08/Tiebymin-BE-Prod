@@ -33,10 +33,6 @@ class ProductRecommendationService:
         self.bmi_compat_repo = bmi_compat_repo
 
     def _safe_product_dict(self, product: Any) -> Dict[str, Any]:
-        """
-        Ambil field penting dari instance ORM product secara aman.
-        Tambahkan field lain kalau dibutuhkan (price, images, brand, dll).
-        """
         return {
             "id": getattr(product, "id", None),
             "name": getattr(product, "name", None),
@@ -48,12 +44,10 @@ class ProductRecommendationService:
         }
 
     def get_recommendations(self, analysis_result_id: uuid.UUID) -> Dict[str, List[Dict[str, Any]]]:
-        # 1) Ambil summary analisis user
         analysis_result = self.user_analysis_repo.get_by_id(analysis_result_id)
         if not analysis_result:
             return {"hijab": [], "clothes": []}
 
-        # 2) Siapkan warna rekomendasi (LAB) dari hasil color analysis
         color_analysis_details = None
         if getattr(analysis_result, "color_analysis_id", None):
             color_analysis_details = self.color_analysis_repo.get_by_id(analysis_result.color_analysis_id)
@@ -68,7 +62,6 @@ class ProductRecommendationService:
                 except (ValueError, IndexError, TypeError):
                     continue
 
-        # 3) Ambil seluruh data referensi
         all_products = self.product_repo.get_all()
         all_product_colors = self.product_color_repo.get_all()
         face_compat_data = self.face_shape_compat_repo.get_all()
@@ -131,9 +124,7 @@ class ProductRecommendationService:
             top_5_colors = [c["hex"] for c in sorted_product_colors[:5]]
             p["color_recommendations"] = top_5_colors
 
-            # Skor kategori
             if p["category"] == "hijab":
-                # Face shape only
                 face_shape_id = getattr(analysis_result, "face_shape_id", None)
                 total_score = face_scores.get((p["id"], face_shape_id), 0)
                 if total_score > 0 and top_5_colors:
@@ -141,7 +132,6 @@ class ProductRecommendationService:
                     ranked_hijabs.append(p)
 
             elif p["category"] == "clothes":
-                # Body shape + BMI
                 body_shape_id = getattr(analysis_result, "body_shape_id", None)
                 bmi_category_id = getattr(analysis_result, "bmi_category_id", None)
                 score1 = body_scores.get((p["id"], body_shape_id), 0)
@@ -151,7 +141,6 @@ class ProductRecommendationService:
                     p["total_compatibility_score"] = float(total_score)
                     ranked_clothes.append(p)
 
-        # 7) Urutkan & batasi jumlah hasil
         sorted_hijabs = sorted(ranked_hijabs, key=lambda x: x["total_compatibility_score"], reverse=True)
         sorted_clothes = sorted(ranked_clothes, key=lambda x: x["total_compatibility_score"], reverse=True)
 

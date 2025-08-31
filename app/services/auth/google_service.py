@@ -6,9 +6,9 @@ import base64
 import hmac
 import hashlib
 import time
-from typing import Optional, List
-from urllib.parse import urlencode, urlparse, urlunparse, parse_qsl
+from typing import Optional
 
+from urllib.parse import urlencode
 from fastapi import HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 
@@ -24,9 +24,13 @@ GOOGLE_USERINFO_URI = "https://www.googleapis.com/oauth2/v3/userinfo"
 
 SCOPES = ["openid", "email", "profile"]
 STATE_COOKIE_NAME = "g_state"
-REDIRECT_COOKIE_NAME = "g_redirect"
+
+# If you hop across subdomains and want the cookie to be shared,
+# set this to something like ".yourdomain.com". Otherwise keep None.
 COOKIE_DOMAIN: Optional[str] = None
-STATE_TTL_SECONDS = 600
+
+# Signed-state config
+STATE_TTL_SECONDS = 600  # 10 minutes
 
 
 def _b64url(data: bytes) -> str:
@@ -46,6 +50,10 @@ def _sign_state(nonce: str, issued_at: int) -> str:
 
 
 def create_state() -> str:
+    """
+    Creates a self-contained, signed state value that does not require server-side storage.
+    Format: "<nonce>.<issued_at>.<sig>"
+    """
     nonce = secrets.token_urlsafe(16)
     issued_at = int(time.time())
     sig = _sign_state(nonce, issued_at)
@@ -53,13 +61,19 @@ def create_state() -> str:
 
 
 def verify_state(state: str) -> bool:
+    """
+    Verifies the signed state value and checks TTL.
+    """
     try:
         nonce, ts_str, sig = state.split(".", 2)
         issued_at = int(ts_str)
     except Exception:
         return False
+
+    # TTL check
     if int(time.time()) - issued_at > STATE_TTL_SECONDS:
         return False
+
     expected_sig = _sign_state(nonce, issued_at)
     return hmac.compare_digest(sig, expected_sig)
 
@@ -69,6 +83,7 @@ def build_google_url(state: str) -> str:
         raise HTTPException(status_code=500, detail="Google Client ID not configured")
     if not settings.GOOGLE_REDIRECT_URI:
         raise HTTPException(status_code=500, detail="Google Redirect URI not configured")
+
     params = {
         "client_id": settings.GOOGLE_CLIENT_ID,
         "response_type": "code",
@@ -78,88 +93,37 @@ def build_google_url(state: str) -> str:
         "prompt": "consent",
         "state": state,
     }
-    return f"{GOOGLE_AUTH_URI}?{urlencode(params)}"
-
-
-def _set_cookie_common(resp: Response, name: str, value: str, max_age: int) -> None:
-    resp.set_cookie(
-        name,
-        value,
-        httponly=True,
-        max_age=max_age,
-        samesite="none",
-        secure=True,
-        path="/",
-        domain=COOKIE_DOMAIN,
-    )
+    url = f"{GOOGLE_AUTH_URI}?{urlencode(params)}"
+    print(f"🔥 Google OAuth URL: {url}")
+    return url
 
 
 def _set_state_cookie(resp: Response, state: str) -> None:
-    _set_cookie_common(resp, STATE_COOKIE_NAME, state, STATE_TTL_SECONDS)
+    """
+    Cross-site safe cookie so it survives the redirect from Google back to your domain.
+    """
+    resp.set_cookie(
+        STATE_COOKIE_NAME,
+        state,
+        httponly=True,
+        max_age=STATE_TTL_SECONDS,
+        samesite="none",       # cross-site friendly
+        secure=True,           # required when SameSite=None
+        path="/",
+        domain=COOKIE_DOMAIN,  # keep None unless you need a parent domain
+    )
 
 
-def _set_redirect_cookie(resp: Response, redirect_to: str) -> None:
-    _set_cookie_common(resp, REDIRECT_COOKIE_NAME, _b64url(redirect_to.encode("utf-8")), STATE_TTL_SECONDS)
-
-
-def _pop_redirect_cookie_value(request: Request) -> Optional[str]:
-    raw = request.cookies.get(REDIRECT_COOKIE_NAME)
-    if not raw:
-        return None
-    try:
-        return _unb64url(raw).decode("utf-8")
-    except Exception:
-        return None
-
-
-def _allowed_redirects() -> List[str]:
-    allow = getattr(settings, "GOOGLE_ALLOWED_REDIRECTS", None)
-    if not allow:
-        return []
-    if isinstance(allow, str):
-        return [s.strip() for s in allow.split(",") if s.strip()]
-    return list(allow)
-
-
-def _is_allowed_redirect(url: str) -> bool:
-    if not url:
-        return False
-    try:
-        u = urlparse(url)
-    except Exception:
-        return False
-    if not u.scheme or not u.netloc:
-        return False
-    allow_prefixes = _allowed_redirects()
-    default_target = getattr(settings, "GOOGLE_POST_LOGIN_REDIRECT", None)
-    if default_target:
-        allow_prefixes.append(default_target)
-    for prefix in allow_prefixes:
-        if url.startswith(prefix):
-            return True
-    return False
-
-
-def _append_token_fragment(redirect_url: str, jwt_token: str) -> str:
-    u = urlparse(redirect_url)
-    frag_params = dict(parse_qsl(u.fragment))
-    frag_params["access_token"] = jwt_token
-    frag_params["token_type"] = "bearer"
-    new_fragment = urlencode(frag_params)
-    return urlunparse((u.scheme, u.netloc, u.path, u.params, u.query, new_fragment))
-
-
-def login_google(response: Response, redirect_to: Optional[str] = None):
+def login_google(response: Response):
     try:
         state = create_state()
         url = build_google_url(state)
+        print(f"🔥 Redirecting to: {url}")
         resp = RedirectResponse(url=url, status_code=302)
         _set_state_cookie(resp, state)
-        target = redirect_to or getattr(settings, "GOOGLE_POST_LOGIN_REDIRECT", None)
-        if target and _is_allowed_redirect(target):
-            _set_redirect_cookie(resp, target)
         return resp
     except Exception as e:
+        print(f"🔥 Error in login_google: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Failed to initiate Google login: {str(e)}")
 
 
@@ -167,37 +131,37 @@ def login_google_with_request(request: Request, response: Response, return_url: 
     try:
         state = create_state()
         url = build_google_url(state)
-        redirect_to = request.query_params.get("redirect") or request.query_params.get("next")
-        if redirect_to:
-            if not _is_allowed_redirect(redirect_to):
-                raise HTTPException(status_code=400, detail="Invalid redirect target")
-        else:
-            redirect_to = getattr(settings, "GOOGLE_POST_LOGIN_REDIRECT", None)
+
         if return_url:
+            # Useful for Swagger/manual flows; returns URL + state for copy-paste
             return {
                 "google_oauth_url": url,
                 "state": state,
-                "redirect_to": redirect_to,
                 "message": "Open this URL in your browser to complete OAuth",
             }
+
+        print(f"🔥 Redirecting to: {url}")
         resp = RedirectResponse(url=url, status_code=302)
         _set_state_cookie(resp, state)
-        if redirect_to and _is_allowed_redirect(redirect_to):
-            _set_redirect_cookie(resp, redirect_to)
         return resp
     except Exception as e:
+        print(f"🔥 Error in login_google_with_request: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Failed to initiate Google login: {str(e)}")
 
 
 def callback_google(request: Request, code: str, state: str, user_repo: UserRepository):
     try:
         cookie_state = request.cookies.get(STATE_COOKIE_NAME)
+
+        # Accept cookie match, or—if no cookie—accept a valid signed state.
         if cookie_state:
             if cookie_state != state:
                 raise HTTPException(status_code=400, detail="Invalid state parameter (cookie mismatch)")
         else:
             if not verify_state(state):
                 raise HTTPException(status_code=400, detail="Invalid state parameter")
+
+        # Exchange code for tokens
         token_data = {
             "code": code,
             "client_id": settings.GOOGLE_CLIENT_ID,
@@ -205,34 +169,51 @@ def callback_google(request: Request, code: str, state: str, user_repo: UserRepo
             "redirect_uri": settings.GOOGLE_REDIRECT_URI,
             "grant_type": "authorization_code",
         }
+
         token_resp = requests.post(
             GOOGLE_TOKEN_URI,
             data=token_data,
             timeout=15,
             headers={"Content-Type": "application/x-www-form-urlencoded"},
         )
+
         if token_resp.status_code != 200:
-            raise HTTPException(status_code=400, detail=f"Failed to get access token from Google: {token_resp.text}")
+            raise HTTPException(
+                status_code=400,
+                detail=f"Failed to get access token from Google: {token_resp.text}",
+            )
+
         token_json = token_resp.json()
         if "error" in token_json:
             raise HTTPException(
                 status_code=400,
                 detail=f"Google OAuth error: {token_json.get('error_description', token_json['error'])}",
             )
+
         access_token = token_json.get("access_token")
         if not access_token:
             raise HTTPException(status_code=400, detail="Access token not received from Google")
+
+        # Fetch userinfo
         headers = {"Authorization": f"Bearer {access_token}"}
         userinfo_resp = requests.get(GOOGLE_USERINFO_URI, headers=headers, timeout=15)
+
         if userinfo_resp.status_code != 200:
-            raise HTTPException(status_code=400, detail=f"Failed to get user info from Google: {userinfo_resp.text}")
+            raise HTTPException(
+                status_code=400,
+                detail=f"Failed to get user info from Google: {userinfo_resp.text}",
+            )
+
         userinfo = userinfo_resp.json()
         email = userinfo.get("email")
         google_id = userinfo.get("sub")
+
         if not email:
             raise HTTPException(status_code=400, detail="Email not provided by Google")
         if not google_id:
             raise HTTPException(status_code=400, detail="Google ID not provided by Google")
+
+        # Upsert user
         user = user_repo.get_by_email(email=email)
         if not user:
             user_to_create = UserCreate(
@@ -246,16 +227,23 @@ def callback_google(request: Request, code: str, state: str, user_repo: UserRepo
         elif not getattr(user, "google_id", None):
             user_repo.update_google_id(user.id, google_id)
             user.google_id = google_id
+
+        # App token
         jwt_token = create_access_token(data={"sub": str(user.id)})
-        redirect_url = _pop_redirect_cookie_value(request) or getattr(settings, "GOOGLE_POST_LOGIN_REDIRECT", None)
-        if redirect_url and _is_allowed_redirect(redirect_url):
-            final_url = _append_token_fragment(redirect_url, jwt_token)
-            resp = RedirectResponse(url=final_url, status_code=302)
+
+        # Clean up & redirect / return JSON
+        if getattr(settings, "GOOGLE_POST_LOGIN_REDIRECT", None):
+            redirect_url = f"{settings.GOOGLE_POST_LOGIN_REDIRECT}#access_token={jwt_token}&token_type=bearer"
+            resp = RedirectResponse(url=redirect_url, status_code=302)
+            # delete cookie (best-effort)
             resp.delete_cookie(STATE_COOKIE_NAME, path="/", samesite="none", domain=COOKIE_DOMAIN)
-            resp.delete_cookie(REDIRECT_COOKIE_NAME, path="/", samesite="none", domain=COOKIE_DOMAIN)
             return resp
+
+        # API-style success
         return {"access_token": jwt_token, "token_type": "bearer"}
+
     except HTTPException:
         raise
     except Exception as e:
+        print(f"Google OAuth callback error: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Internal server error during Google authentication: {str(e)}")
