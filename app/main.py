@@ -5,6 +5,7 @@ from loguru import logger
 from app.core.config import settings
 from app.core.logging import setup_logging
 from app.api.v1.routers import api_router
+from app.core.middleware import setup_middleware
 
 
 # Setup logging
@@ -17,6 +18,9 @@ app = FastAPI(
     description="BE Slideshow API V2",
     redirect_slashes=False,
 )
+
+# Setup Middleware
+setup_middleware(app)
 
 # Setup CORS middleware
 if settings.BACKEND_CORS_ORIGINS:
