@@ -6,9 +6,11 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from datetime import datetime
 from abc import ABC, abstractmethod
+from urllib.parse import quote
 
 from app.schemas.user_photo import UserPhoto, UserPhotoCreate, UserPhotoUpdate
 from app.models.user_photo import UserPhotoModel
+
 
 class UserPhotoRepository(ABC):
     @abstractmethod
@@ -35,14 +37,17 @@ class UserPhotoRepository(ABC):
     def delete(self, photo_id: uuid.UUID) -> bool:
         pass
 
+
 class UserPhotoRepositoryImpl(UserPhotoRepository):
     def __init__(self, db_session: Session):
         self.db = db_session
-        self.base_photo_url = f"{os.getenv('SUPABASE_URL')}/storage/v1/object/public/{os.getenv('SUPABASE_PHOTO_BUCKET')}"
-    
+        self.minio_base_url = os.getenv("MINIO_ENDPOINT", "").rstrip("/")
+        self.bucket_name = os.getenv("MINIO_BUCKET", "user-photos")
+
     def _add_full_url(self, file_path: str) -> str:
         if file_path:
-            return f"{self.base_photo_url}/{file_path}"
+            encoded_path = quote(file_path, safe="/")
+            return f"{self.minio_base_url}/{self.bucket_name}/{encoded_path}"
         return ""
 
     def get_all(self) -> List[UserPhoto]:
