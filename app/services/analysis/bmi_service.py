@@ -26,7 +26,7 @@ class BMIService:
         return {
             "weight_kg": weight_kg,
             "height_cm": height_cm,
-            "bmi": bmi,
+            "bmi_value": bmi,
             "bmi_category_id": str(category_record.id) if category_record else None,
             "category": {
                 "id": str(category_record.id),
