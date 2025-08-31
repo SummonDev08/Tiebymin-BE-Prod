@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     GOOGLE_CLIENT_SECRET: str
     # Optional so we can derive from PUBLIC_BASE_URL if not provided
     GOOGLE_REDIRECT_URI: Optional[str] = None
-    GOOGLE_POST_LOGIN_REDIRECT: Optional[AnyHttpUrl] = None
+    GOOGLE_POST_LOGIN_REDIRECT: Optional[str] = None
 
     ENVIRONMENT: str = "production"
 

@@ -135,15 +135,15 @@ if __name__ == "__main__":
     print("Starting database seeding process...")
 
     # --- Seed Master Data ---
-    seed_data("/bmi-categories/", "bmi_categories_rows.csv", transform_bmi, "BMI Categories")
-    # seed_data("/body-shapes", "body_shapes_rows.csv", transform_body_shape, "Body Shapes")
-    seed_data("/face-shapes/", "face_shapes_rows.csv", transform_face_shape, "Face Shapes")
-    seed_data("/color-analysis/", "color_analysis_rows.csv", transform_color_analysis, "Color Analysis")
+    # seed_data("/bmi-categories/", "bmi_categories_rows.csv", transform_bmi, "BMI Categories")
+    # # seed_data("/body-shapes", "body_shapes_rows.csv", transform_body_shape, "Body Shapes")
+    # seed_data("/face-shapes/", "face_shapes_rows.csv", transform_face_shape, "Face Shapes")
+    # seed_data("/color-analysis/", "color_analysis_rows.csv", transform_color_analysis, "Color Analysis")
 
     # --- Seed Dependent Data ---
     seed_data("/products/", "products_rows.csv", transform_product, "Products")
-    seed_data("/celebrities/", "celebrities_rows.csv", transform_celebrity, "Celebrities")
-    
+    # seed_data("/celebrities/", "celebrities_rows (1).csv", transform_celebrity, "Celebrities")
+
     # --- Seed Data yang Bergantung pada Produk ---
     seed_data("/product-colors/", "product_colors_rows.csv", transform_product_color, "Product Colors")
 
