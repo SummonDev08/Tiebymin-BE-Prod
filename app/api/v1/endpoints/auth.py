@@ -1,15 +1,16 @@
-# app/api/v1/routers/auth.py
+# app/api/v1/routers/auth.py (updated with logout endpoints)
 import secrets
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Request, Response, HTTPException
+from fastapi import APIRouter, Depends, Request, Response, HTTPException, Header
 from fastapi.security import OAuth2PasswordBearer
 
 from app.core.config import settings
 from app.repositories.user_repository import UserRepository
 from app.dependencies.dependencies import get_user_repository
 from app.schemas.user import User as UserSchema, UserRegistration, UserLogin, UserCreate
-from app.services.auth.token_service import get_current_user, create_access_token
+from app.services.auth.token_service import get_current_user, create_access_token, get_token_from_header
+from app.services.auth.logout_service import LogoutService
 from app.services.auth.google_service import (
     login_google,
     callback_google,
@@ -54,6 +55,23 @@ async def login_user(
 
     token = create_access_token({"sub": str(user.id)})
     return {"access_token": token, "token_type": "bearer"}
+
+
+@router.post("/logout")
+async def logout_user(
+    authorization: str = Header(None),
+    token: str = Depends(oauth2_scheme),
+):
+    logout_result = LogoutService.logout_user(token)
+    return logout_result
+
+
+@router.post("/logout-all")
+async def logout_all_sessions(
+    current_user: UserSchema = Depends(get_current_user),
+):
+    logout_result = LogoutService.logout_all_sessions(str(current_user.id))
+    return logout_result
 
 
 @router.get("/debug/google")
@@ -112,7 +130,16 @@ def google_callback(
 
     return callback_google(request, code, state, user_repo)
 
-
 @router.get("/me", response_model=UserSchema)
 async def read_current_user(current_user: UserSchema = Depends(get_current_user)):
     return current_user
+
+
+@router.get("/validate-token")
+async def validate_token(current_user: UserSchema = Depends(get_current_user)):
+    return {
+        "valid": True,
+        "user_id": current_user.id,
+        "email": current_user.email,
+        "message": "Token is valid"
+    }
