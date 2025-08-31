@@ -1,96 +1,88 @@
 import uuid
-import os
 from typing import List, Optional
-from fastapi import HTTPException
-from pydantic import BaseModel
 from sqlalchemy.orm import Session
-from datetime import datetime
-from abc import ABC, abstractmethod
-from urllib.parse import quote
+from urllib.parse import unquote
+import os
 
 from app.schemas.user_photo import UserPhoto, UserPhotoCreate, UserPhotoUpdate
 from app.models.user_photo import UserPhotoModel
+from app.services.storage.storage_service import build_public_url
 
-
-class UserPhotoRepository(ABC):
-    @abstractmethod
-    def get_all(self) -> List[UserPhoto]:
-        pass
-
-    @abstractmethod
-    def get_by_id(self, photo_id: uuid.UUID) -> Optional[UserPhoto]:
-        pass
-
-    @abstractmethod
-    def get_by_analysis_result_id(self, analysis_result_id: uuid.UUID) -> List[UserPhoto]:
-        pass
-
-    @abstractmethod
-    def create(self, photo_data: UserPhotoCreate) -> UserPhoto:
-        pass
-
-    @abstractmethod
-    def update(self, photo_id: uuid.UUID, photo_data: UserPhotoUpdate) -> Optional[UserPhoto]:
-        pass
-
-    @abstractmethod
-    def delete(self, photo_id: uuid.UUID) -> bool:
-        pass
-
+class UserPhotoRepository:
+    def get_all(self) -> List[UserPhoto]: ...
+    def get_by_id(self, photo_id: uuid.UUID) -> Optional[UserPhoto]: ...
+    def get_by_analysis_result_id(self, analysis_result_id: uuid.UUID) -> List[UserPhoto]: ...
+    def create(self, photo_data: UserPhotoCreate) -> UserPhoto: ...
+    def update(self, photo_id: uuid.UUID, photo_data: UserPhotoUpdate) -> Optional[UserPhoto]: ...
+    def delete(self, photo_id: uuid.UUID) -> bool: ...
 
 class UserPhotoRepositoryImpl(UserPhotoRepository):
     def __init__(self, db_session: Session):
         self.db = db_session
-        self.minio_base_url = os.getenv("MINIO_ENDPOINT", "").rstrip("/")
-        self.bucket_name = os.getenv("MINIO_BUCKET", "user-photos")
+        self.bucket_name = os.getenv("S3_BUCKET", os.getenv("MINIO_BUCKET", "user-photos"))
 
-    def _add_full_url(self, file_path: str) -> str:
-        if file_path:
-            encoded_path = quote(file_path, safe="/")
-            return f"{self.minio_base_url}/{self.bucket_name}/{encoded_path}"
-        return ""
+    def _to_object_key(self, file_path: str) -> str:
+        if not file_path:
+            return ""
+        raw = unquote(file_path.lstrip("/"))
+        if self.bucket_name and raw.startswith(f"{self.bucket_name}/"):
+            raw = raw[len(self.bucket_name) + 1:]
+        return raw
+
+    def _present_url(self, file_path_or_key: str) -> str:
+        key = self._to_object_key(file_path_or_key)
+        return build_public_url(key)
 
     def get_all(self) -> List[UserPhoto]:
-        results = self.db.query(UserPhotoModel).order_by(UserPhotoModel.uploaded_at.desc()).all()
-        for item in results:
-            item.file_path = self._add_full_url(item.file_path)
-        return results
+        rows = self.db.query(UserPhotoModel).order_by(UserPhotoModel.uploaded_at.desc()).all()
+        for r in rows:
+            r.file_path = self._present_url(r.file_path)
+        return rows
 
     def get_by_id(self, photo_id: uuid.UUID) -> Optional[UserPhoto]:
-        result = self.db.query(UserPhotoModel).filter(UserPhotoModel.id == photo_id).first()
-        if result:
-            result.file_path = self._add_full_url(result.file_path)
-        return result
+        r = self.db.query(UserPhotoModel).filter(UserPhotoModel.id == photo_id).first()
+        if r:
+            r.file_path = self._present_url(r.file_path)
+        return r
 
     def get_by_analysis_result_id(self, analysis_result_id: uuid.UUID) -> List[UserPhoto]:
-        results = self.db.query(UserPhotoModel).filter(UserPhotoModel.analysis_result_id == analysis_result_id).all()
-        for item in results:
-            item.file_path = self._add_full_url(item.file_path)
-        return results
+        rows = self.db.query(UserPhotoModel).filter(
+            UserPhotoModel.analysis_result_id == analysis_result_id
+        ).all()
+        for r in rows:
+            r.file_path = self._present_url(r.file_path)
+        return rows
 
     def create(self, photo_data: UserPhotoCreate) -> UserPhoto:
-        db_photo = UserPhotoModel(**photo_data.dict())
-        self.db.add(db_photo)
+        photo_data.file_path = self._to_object_key(photo_data.file_path)
+        row = UserPhotoModel(**photo_data.dict())
+        self.db.add(row)
         self.db.commit()
-        self.db.refresh(db_photo)
-        db_photo.file_path = self._add_full_url(db_photo.file_path)
-        return db_photo
+        self.db.refresh(row)
+        row.file_path = self._present_url(row.file_path)
+        return row
 
     def update(self, photo_id: uuid.UUID, photo_data: UserPhotoUpdate) -> Optional[UserPhoto]:
-        db_photo = self.db.query(UserPhotoModel).filter(UserPhotoModel.id == photo_id).first()
-        if db_photo:
-            update_data = photo_data.dict(exclude_unset=True)
-            for key, value in update_data.items():
-                setattr(db_photo, key, value)
-            self.db.commit()
-            self.db.refresh(db_photo)
-            db_photo.file_path = self._add_full_url(db_photo.file_path)
-        return db_photo
+        row = self.db.query(UserPhotoModel).filter(UserPhotoModel.id == photo_id).first()
+        if not row:
+            return None
+
+        data = photo_data.dict(exclude_unset=True)
+        if "file_path" in data and data["file_path"] is not None:
+            data["file_path"] = self._to_object_key(data["file_path"])
+
+        for k, v in data.items():
+            setattr(row, k, v)
+
+        self.db.commit()
+        self.db.refresh(row)
+        row.file_path = self._present_url(row.file_path)
+        return row
 
     def delete(self, photo_id: uuid.UUID) -> bool:
-        db_photo = self.db.query(UserPhotoModel).filter(UserPhotoModel.id == photo_id).first()
-        if db_photo:
-            self.db.delete(db_photo)
-            self.db.commit()
-            return True
-        return False
+        row = self.db.query(UserPhotoModel).filter(UserPhotoModel.id == photo_id).first()
+        if not row:
+            return False
+        self.db.delete(row)
+        self.db.commit()
+        return True

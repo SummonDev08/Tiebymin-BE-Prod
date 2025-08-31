@@ -9,7 +9,9 @@ from app.services.analysis.bmi_service import BMIService
 from app.services.analysis.color_tone_services import ColorToneService
 from app.services.analysis.face_landmark_service import face_landmark_service
 from app.services.analysis.celebrity_match_services import CelebrityMatchService
-from app.services.storage.storage_service import upload_file  # ✅ pakai general S3
+
+from app.services.storage.storage_service import upload_file
+from app.utils.storage_path import to_object_key
 
 from app.schemas.user_analysis_result import UserAnalysisResultCreate
 from app.schemas.user_photo import UserPhotoCreate
@@ -50,12 +52,13 @@ async def perform_full_analysis(
     photo_repo: UserPhotoRepository = Depends(get_user_photo_repository),
     bmi_repo: BMICategoryRepository = Depends(get_bmi_repository),
     celebrity_repo: CelebrityRepository = Depends(get_celebrity_repository)
-
 ) -> Dict[str, Any]:
+
     bmi_service = BMIService(bmi_repo=bmi_repo)
     color_tone_service = ColorToneService()
     celebrity_service = CelebrityMatchService(celebrity_repo=celebrity_repo)
-    
+    BUCKET_NAME = os.getenv("S3_BUCKET", os.getenv("MINIO_BUCKET", "user-photos"))
+
     file_content = await foto_wajah.read()
 
     try:
@@ -95,62 +98,61 @@ async def perform_full_analysis(
             bmi_category_id=bmi_category_id,
             celebrity_id=celebrity_id 
         )
-        
         created_result = result_repo.create(new_analysis_data)
         analysis_result_id = created_result.id
 
+        # Simpan file sementara
         temp_original_path = f"/tmp/{foto_wajah.filename}"
         with open(temp_original_path, "wb") as f:
             f.write(file_content)
 
-        original_photo_url = upload_file(
+        # Upload original → dapat object_key
+        original_key = upload_file(
             temp_original_path,
-            # bucket_name= "user-photos",
             object_name=f"{analysis_result_id}/face_original_{foto_wajah.filename}"
         )
+        original_key = to_object_key(original_key, BUCKET_NAME)
 
-        original_photo_data = UserPhotoCreate(
+        photo_repo.create(UserPhotoCreate(
             analysis_result_id=analysis_result_id,
             photo_type="face_original",
-            file_path=original_photo_url,
+            file_path=original_key,              # simpan object_key
             original_filename=foto_wajah.filename,
             file_size=len(file_content),
             mime_type=foto_wajah.content_type
-        )
-        photo_repo.create(original_photo_data)
+        ))
 
+        # Landmark + annotated
         annotated_bytes, blendshape_data = face_landmark_service.analyze_and_annotate(file_content)
-
         temp_annotated_path = f"/tmp/annotated_{foto_wajah.filename}.png"
         with open(temp_annotated_path, "wb") as f:
             f.write(annotated_bytes)
 
-        annotated_photo_url = upload_file(
+        annotated_key = upload_file(
             temp_annotated_path,
-            # bucket_name= "user-photos",
-            object_name=f"{analysis_result_id}/annotated_{foto_wajah.filename}"
+            object_name=f"{analysis_result_id}/annotated_{foto_wajah.filename}.png"
         )
+        annotated_key = to_object_key(annotated_key, BUCKET_NAME)
 
-        annotated_photo_data = UserPhotoCreate(
+        photo_repo.create(UserPhotoCreate(
             analysis_result_id=analysis_result_id,
             photo_type="face_landmarked",
-            file_path=annotated_photo_url,
-            original_filename=f"annotated_{foto_wajah.filename}",
+            file_path=annotated_key,             # simpan object_key
+            original_filename=f"annotated_{foto_wajah.filename}.png",
             file_size=len(annotated_bytes),
             mime_type="image/png",
             is_processed=True,
             analysis_metadata=blendshape_data,
             processed_at=datetime.utcnow()
-        )
-        photo_repo.create(annotated_photo_data)
+        ))
 
         return {
             "message": "Analysis completed and results saved successfully.",
             "analysis_result_id": analysis_result_id
         }
 
-    except HTTPException as e:
-        raise e
+    except HTTPException:
+        raise
     except Exception as e:
-        print(f"An unexpected error occurred: {e}")
+        print(f"Unexpected error in /analysis/full-analysis: {e}")
         raise HTTPException(status_code=500, detail="An unexpected error occurred during analysis.")
