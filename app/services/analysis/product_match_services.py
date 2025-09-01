@@ -1,7 +1,7 @@
 import uuid
 from typing import List, Dict, Any, Iterable
 from collections import defaultdict
-from utils import color_utils
+from app.utils import color_utils
 
 from app.repositories.user_analysis_result_repository import UserAnalysisResultRepository
 from app.repositories.product_repository import ProductRepository
