@@ -14,7 +14,7 @@ from app.repositories.product_bmi_compatibility_repository import ProductBmiComp
 
 from app.dependencies.dependencies import (
     get_user_analysis_result_repository,
-    get_product_repository,  # <- use the Impl from DI
+    get_product_repository,
     get_product_color_repository,
     get_color_analysis_repository,
     get_product_face_shape_compatibility_repository,
@@ -22,7 +22,7 @@ from app.dependencies.dependencies import (
     get_product_bmi_compatibility_repository,
 )
 
-router = APIRouter(prefix="/v1/recommendations", tags=["Product Recommendations"])
+router = APIRouter(prefix="/recommendations", tags=["Product Recommendations"])
 
 
 @router.get("/{analysis_result_id}", response_model=Dict[str, List[Any]])
