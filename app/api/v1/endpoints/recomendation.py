@@ -31,22 +31,15 @@ def get_product_recommendations_from_backend(
     body_shape_compat_repo: ProductBodyShapeCompatibilityRepository = Depends(get_product_body_shape_compatibility_repository),
     bmi_compat_repo: ProductBmiCompatibilityRepository = Depends(get_product_bmi_compatibility_repository)
 ):
-    try:
-        logger.info(f"Received request for analysis_result_id: {analysis_result_id}")
-        
-        service = ProductRecommendationService(
-            user_analysis_repo, product_repo, product_color_repo,
-            color_analysis_repo, face_shape_compat_repo,
-            body_shape_compat_repo, bmi_compat_repo
-        )
-        
-        recommendations = service.get_recommendations(analysis_result_id)
-        
-        if not recommendations["hijab"] and not recommendations["clothes"]:
-            logger.warning(f"No recommendations found for analysis_result_id: {analysis_result_id}")
-        
-        return recommendations
-        
-    except Exception as e:
-        logger.error(f"Error in get_product_recommendations_from_backend: {e}")
-        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
+    """Get product recommendations based on user analysis results"""
+    service = ProductRecommendationService(
+        user_analysis_repo=user_analysis_repo,
+        product_repo=product_repo,
+        product_color_repo=product_color_repo,
+        color_analysis_repo=color_analysis_repo,
+        face_shape_compat_repo=face_shape_compat_repo,
+        body_shape_compat_repo=body_shape_compat_repo,
+        bmi_compat_repo=bmi_compat_repo
+    )
+    
+    return service.get_recommendations(analysis_result_id)
