@@ -1,11 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 import uuid
 from typing import List, Any, Dict
 
 from app.services.analysis.product_match_services import ProductRecommendationService
 
 from app.repositories.user_analysis_result_repository import UserAnalysisResultRepository
-from app.repositories.product_repository import ProductRepository, SQLAlchemyProductRepository
+from app.repositories.product_repository import ProductRepository
 from app.repositories.product_color_repository import ProductColorRepository
 from app.repositories.color_analysis_repository import ColorAnalysisRepository
 from app.repositories.product_face_shape_compatibility_repository import ProductFaceShapeCompatibilityRepository
@@ -13,8 +13,8 @@ from app.repositories.product_body_shape_compatibility_repository import Product
 from app.repositories.product_bmi_compatibility_repository import ProductBmiCompatibilityRepository
 
 from app.dependencies.dependencies import (
-    get_db,
     get_user_analysis_result_repository,
+    get_product_repository,  # <- use the Impl from DI
     get_product_color_repository,
     get_color_analysis_repository,
     get_product_face_shape_compatibility_repository,
@@ -23,10 +23,6 @@ from app.dependencies.dependencies import (
 )
 
 router = APIRouter(prefix="/v1/recommendations", tags=["Product Recommendations"])
-
-
-def get_product_repository(db=Depends(get_db)) -> ProductRepository:
-    return SQLAlchemyProductRepository(db)
 
 
 @router.get("/{analysis_result_id}", response_model=Dict[str, List[Any]])
