@@ -1,8 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException
 import uuid
 from typing import List, Any, Dict
-from app.services.analysis.product_match_services import ProductRecommendationService
 
+from loguru import logger
+
+from app.services.analysis.product_match_services import ProductRecommendationService
 from app.repositories.user_analysis_result_repository import UserAnalysisResultRepository
 from app.repositories.product_repository import ProductRepository
 from app.repositories.product_color_repository import ProductColorRepository
@@ -30,10 +32,23 @@ def get_product_recommendations_from_backend(
     body_shape_compat_repo: ProductBodyShapeCompatibilityRepository = Depends(get_product_body_shape_compatibility_repository),
     bmi_compat_repo: ProductBmiCompatibilityRepository = Depends(get_product_bmi_compatibility_repository)
 ):
-    service = ProductRecommendationService(
-        user_analysis_repo, product_repo, product_color_repo,
-        color_analysis_repo, face_shape_compat_repo,
-        body_shape_compat_repo, bmi_compat_repo
-    )
-    
-    return service.get_recommendations(analysis_result_id)
+    try:
+        logger.info(f"Received request for analysis_result_id: {analysis_result_id}")
+        
+        service = ProductRecommendationService(
+            user_analysis_repo, product_repo, product_color_repo,
+            color_analysis_repo, face_shape_compat_repo,
+            body_shape_compat_repo, bmi_compat_repo
+        )
+        
+        recommendations = service.get_recommendations(analysis_result_id)
+        
+        if not recommendations["hijab"] and not recommendations["clothes"]:
+            logger.warning(f"No recommendations found for analysis_result_id: {analysis_result_id}")
+        
+        return recommendations
+        
+    except Exception as e:
+        logger.error(f"Error in get_product_recommendations_from_backend: {e}")
+        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
+
