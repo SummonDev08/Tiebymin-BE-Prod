@@ -1,6 +1,7 @@
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any
+from uuid import UUID
 
 import jwt  # PyJWT
 from jwt import ExpiredSignatureError, InvalidTokenError
@@ -42,6 +43,51 @@ def decode_access_token(token: str) -> Optional[Dict[str, Any]]:
         return None
     except InvalidTokenError:
         return None
+
+# === NEW: dependency ringan yang hanya mengembalikan UUID user dari token ===
+def get_current_user_id(token: str = Depends(oauth2_scheme)) -> UUID:
+    # Cek blacklist berbasis token (sesuai implementasi kamu sekarang)
+    if token_blacklist.is_token_blacklisted(token):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token has been invalidated",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    payload = decode_access_token(token)
+    if payload is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # Jika service blacklist kamu juga mendukung JTI, lakukan validasi tambahan (opsional)
+    jti = payload.get("jti")
+    if jti and hasattr(token_blacklist, "is_blacklisted") and callable(getattr(token_blacklist, "is_blacklisted")):
+        if token_blacklist.is_blacklisted(jti):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Token revoked",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+    sub = payload.get("sub")
+    if not sub:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid token subject",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    try:
+        return UUID(str(sub))
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid token subject format",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
 async def get_current_user(
     token: str = Depends(oauth2_scheme),
