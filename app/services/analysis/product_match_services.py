@@ -1,10 +1,9 @@
 import uuid
-import math
-import logging
-from typing import List, Dict, Any, Iterable, Optional
+from typing import List, Dict, Any, Optional
 from collections import defaultdict
 
-from app.utils import color_utils
+from loguru import logger
+from utils import color_utils
 
 from app.repositories.user_analysis_result_repository import UserAnalysisResultRepository
 from app.repositories.product_repository import ProductRepository
@@ -14,65 +13,44 @@ from app.repositories.product_face_shape_compatibility_repository import Product
 from app.repositories.product_body_shape_compatibility_repository import ProductBodyShapeCompatibilityRepository
 from app.repositories.product_bmi_compatibility_repository import ProductBmiCompatibilityRepository
 
-logger = logging.getLogger(__name__)
 
+# Pemetaan kategori bebas → target kategori
+CATEGORY_MAP = {
+    "hijab": "hijab",
+    "shawl": "hijab",
+    "scarf": "hijab",
+    "pashmina": "hijab",
+    "kerudung": "hijab",
 
-# --- Configurable knobs -------------------------------------------------------
-
-# How many items to return per bucket
-TOP_K_HIJAB = 5
-TOP_K_CLOTHES = 5
-
-# Base weights (will be renormalized if some signals are missing)
-WEIGHTS = {
-    "hijab": {
-        "face": 0.6,
-        "color": 0.4,
-    },
-    "clothes": {
-        "body": 0.5,
-        "bmi": 0.3,
-        "color": 0.2,
-    },
+    "top": "clothes",
+    "tops": "clothes",
+    "t-shirt": "clothes",
+    "shirt": "clothes",
+    "blouse": "clothes",
+    "outer": "clothes",
+    "outerwear": "clothes",
+    "jacket": "clothes",
+    "coat": "clothes",
+    "dress": "clothes",
+    "dresses": "clothes",
+    "skirt": "clothes",
+    "skirts": "clothes",
+    "pants": "clothes",
+    "trousers": "clothes",
+    "jeans": "clothes",
+    "bottoms": "clothes",
+    "set": "clothes",
+    "co-ord": "clothes",
+    "abaya": "clothes",
+    "gamis": "clothes",
 }
 
-# Broad category families (lowercased contains match)
-HIJAB_KEYWORDS = {"hijab", "kerudung", "pashmina", "shawl", "scarf", "khimar"}
-CLOTHES_KEYWORDS = {
-    "clothes", "apparel", "garment", "tops", "t-shirt", "shirt", "blouse", "dress",
-    "outerwear", "jacket", "coat", "cardigan", "sweater", "hoodie",
-    "bottoms", "pants", "trousers", "jeans", "skirt", "shorts", "overall"
-}
 
-# A soft cap for ΔE conversion to similarity (ΔE in ~[0..100])
-DELTA_E_SIM_MAX = 100.0
-
-
-# --- Helpers ------------------------------------------------------------------
-
-def _is_hijab_category(cat: Optional[str]) -> bool:
-    if not cat:
-        return False
-    c = cat.strip().lower()
-    return any(kw in c for kw in HIJAB_KEYWORDS)
-
-
-def _is_clothes_category(cat: Optional[str]) -> bool:
-    if not cat:
-        return False
-    c = cat.strip().lower()
-    return any(kw in c for kw in CLOTHES_KEYWORDS)
-
-
-def _safe_model_dump(obj: Any) -> Dict[str, Any]:
-    """
-    Works with:
-    - Pydantic v2 models (has .model_dump())
-    - SQLAlchemy ORM instances (fallback attribute walk)
-    """
+def _safe_dump(obj: Any) -> Dict[str, Any]:
+    """Support Pydantic v2 (model_dump) dan fallback objek biasa."""
     if hasattr(obj, "model_dump"):
         return obj.model_dump()
-    data: Dict[str, Any] = {}
+    out: Dict[str, Any] = {}
     for k in dir(obj):
         if k.startswith("_"):
             continue
@@ -82,42 +60,38 @@ def _safe_model_dump(obj: Any) -> Dict[str, Any]:
             continue
         if callable(v):
             continue
-        # Keep common scalars; complex fields (lists) often are in Pydantic schema already
-        if isinstance(v, (str, int, float, bool, type(None), uuid.UUID)):
-            data[k] = v
-    return data
+        out[k] = v
+    return out
 
 
-def _delta_e_to_similarity(min_delta_e: float) -> float:
-    """
-    Convert ΔE (0 = identical, ~100 = very different) to a [0..100] similarity score.
-    """
-    if math.isnan(min_delta_e) or min_delta_e is None:
+def _normalize_category(raw: Optional[str]) -> str:
+    if not raw:
+        return ""
+    raw = raw.strip().lower()
+    return CATEGORY_MAP.get(raw, raw)
+
+
+def _ensure_hex(hash_or_plain: str) -> Optional[str]:
+    """Normalize hex: tambah '#' kalau hilang, validasi panjang 3/6, uppercase."""
+    if not hash_or_plain:
+        return None
+    s = hash_or_plain.strip()
+    if not s.startswith("#"):
+        s = "#" + s
+    # buang spasi / CRLF
+    s = s.replace(" ", "")
+    # valid length (#RGB atau #RRGGBB)
+    if len(s) not in (4, 7):
+        return None
+    return s.upper()
+
+
+def _color_match_score(best_delta_e: Optional[float]) -> float:
+    """ΔE → 0..100 (semakin kecil ΔE, semakin besar skor)."""
+    if best_delta_e is None:
         return 0.0
-    # Clamp ΔE to [0..DELTA_E_SIM_MAX] then invert
-    de = max(0.0, min(min_delta_e, DELTA_E_SIM_MAX))
-    return (DELTA_E_SIM_MAX - de)  # 0..100
-
-
-def _weighted_score(components: Dict[str, Optional[float]], base_weights: Dict[str, float]) -> float:
-    """
-    Take available components (may be None) and base weights, renormalize to only the
-    present components, and return a 0..100 score.
-    """
-    present = {k: v for k, v in components.items() if v is not None}
-    if not present:
-        return 0.0
-    # Renormalize weights to present keys
-    weight_sum = sum(base_weights[k] for k in present.keys())
-    if weight_sum <= 0:
-        # Equal weights fallback
-        w = 1.0 / len(present)
-        return sum(v * w for v in present.values())
-    score = 0.0
-    for k, val in present.items():
-        w = base_weights[k] / weight_sum
-        score += (val or 0.0) * w
-    return score
+    d = max(0.0, min(100.0, float(best_delta_e)))
+    return 100.0 - d
 
 
 class ProductRecommendationService:
@@ -129,7 +103,7 @@ class ProductRecommendationService:
         color_analysis_repo: ColorAnalysisRepository,
         face_shape_compat_repo: ProductFaceShapeCompatibilityRepository,
         body_shape_compat_repo: ProductBodyShapeCompatibilityRepository,
-        bmi_compat_repo: ProductBmiCompatibilityRepository
+        bmi_compat_repo: ProductBmiCompatibilityRepository,
     ):
         self.user_analysis_repo = user_analysis_repo
         self.product_repo = product_repo
@@ -140,156 +114,161 @@ class ProductRecommendationService:
         self.bmi_compat_repo = bmi_compat_repo
 
     def get_recommendations(self, analysis_result_id: uuid.UUID) -> Dict[str, List[Dict[str, Any]]]:
-        logger.info("[Recs] Start get_recommendations analysis_result_id=%s", analysis_result_id)
+        logger.info(f"[Recs] Start get_recommendations analysis_result_id={analysis_result_id}")
 
         analysis_result = self.user_analysis_repo.get_by_id(analysis_result_id)
         if not analysis_result:
-            logger.info("[Recs] No analysis_result found for id=%s", analysis_result_id)
+            logger.warning("[Recs] Analysis result not found.")
             return {"hijab": [], "clothes": []}
 
         logger.info(
-            "[Recs] Found analysis_result id=%s face_shape_id=%s body_shape_id=%s bmi_category_id=%s",
-            analysis_result_id, getattr(analysis_result, "face_shape_id", None),
+            "[Recs] AnalysisResult: id={}, face_shape_id={}, body_shape_id={}, bmi_category_id={}",
+            getattr(analysis_result, "id", None),
+            getattr(analysis_result, "face_shape_id", None),
             getattr(analysis_result, "body_shape_id", None),
             getattr(analysis_result, "bmi_category_id", None),
         )
 
-        color_analysis = None
-        if getattr(analysis_result, "color_analysis_id", None):
-            color_analysis = self.color_analysis_repo.get_by_id(analysis_result.color_analysis_id)
-            logger.info("[Recs] Color analysis: %s", getattr(analysis_result, "color_analysis_id", None))
+        # Ambil palet warna rekomendasi (LAB)
+        recommended_lab: List[list[float]] = []
+        color_analysis = self.color_analysis_repo.get_by_id(analysis_result.color_analysis_id)
+        if color_analysis and getattr(color_analysis, "best_colour", None):
+            logger.info(f"[Recs] Best colours: {color_analysis.best_colour}")
+            for hex_code in color_analysis.best_colour:
+                try:
+                    hex_norm = _ensure_hex(hex_code)
+                    if not hex_norm:
+                        logger.warning(f"[Recs] Skip invalid HEX from best_colour: {hex_code}")
+                        continue
+                    lab = color_utils.rgb_to_lab(color_utils.hex_to_rgb(hex_norm))
+                    recommended_lab.append(lab)
+                except Exception as e:
+                    logger.error(f"[Recs] Failed convert best_colour {hex_code} -> LAB: {e}")
+            logger.info(f"[Recs] Processed {len(recommended_lab)} LAB colours from palette")
+        else:
+            logger.warning("[Recs] No best_colour palette found; color scoring will be 0")
 
-        best_hexes = getattr(color_analysis, "best_colour", []) or []
-        logger.info("[Recs] Best colours: %s", best_hexes)
-
-        # Precompute LAB palette
-        recommended_lab_colors: List[Iterable[float]] = []
-        for hex_code in best_hexes:
-            try:
-                rgb = color_utils.hex_to_rgb(hex_code)
-                recommended_lab_colors.append(color_utils.rgb_to_lab(rgb))
-            except Exception:
-                continue
-        logger.info("[Recs] Processed %d recommended LAB colors", len(recommended_lab_colors))
-
-        # Load all needed data
-        all_products = self.product_repo.get_all()
-        all_product_colors = self.product_color_repo.get_all()
-        face_compat_data = self.face_shape_compat_repo.get_all()
-        body_compat_data = self.body_shape_compat_repo.get_all()
-        bmi_compat_data = self.bmi_compat_repo.get_all()
-
+        # Load data master & compat
+        products = self.product_repo.get_all()
+        product_colors = self.product_color_repo.get_all()
+        face_compat = self.face_shape_compat_repo.get_all()
+        body_compat = self.body_shape_compat_repo.get_all()
+        bmi_compat = self.bmi_compat_repo.get_all()
         logger.info(
-            "[Recs] Loaded: %d products, %d product_colors, face=%d, body=%d, bmi=%d",
-            len(all_products), len(all_product_colors), len(face_compat_data), len(body_compat_data), len(bmi_compat_data)
+            "[Recs] Loaded: products={}, product_colors={}, face={}, body={}, bmi={}",
+            len(products), len(product_colors), len(face_compat), len(body_compat), len(bmi_compat)
         )
 
-        # Index compat scores
-        face_scores = {(i.product_id, i.face_shape_id): float(i.compatibility_score) for i in face_compat_data}
-        body_scores = {(i.product_id, i.body_shape_id): float(i.compatibility_score) for i in body_compat_data}
-        bmi_scores = {(i.product_id, i.bmi_category_id): float(i.compatibility_score) for i in bmi_compat_data}
+        # Index cepat
+        face_scores = {(i.product_id, i.face_shape_id): i.compatibility_score for i in face_compat}
+        body_scores = {(i.product_id, i.body_shape_id): i.compatibility_score for i in body_compat}
+        bmi_scores  = {(i.product_id, i.bmi_category_id): i.compatibility_score for i in bmi_compat}
 
-        # Colors per product
-        product_colors_map = defaultdict(list)
-        for c in all_product_colors:
-            product_colors_map[c.product_id].append(c)
+        colors_by_product = defaultdict(list)
+        for c in product_colors:
+            if getattr(c, "is_available", True):
+                colors_by_product[c.product_id].append(c)
 
-        # Prepare buckets
-        hijab_ranked: List[Dict[str, Any]] = []
-        clothes_ranked: List[Dict[str, Any]] = []
+        ranked_hijab: List[Dict[str, Any]] = []
+        ranked_clothes: List[Dict[str, Any]] = []
 
-        for product in all_products:
-            pdata = _safe_model_dump(product)
-            category = (getattr(product, "category", None) or pdata.get("category") or "").strip()
+        for p in products:
+            try:
+                pdata = _safe_dump(p)
+                raw_cat = pdata.get("category") or getattr(p, "category", "")
+                category = _normalize_category(raw_cat)
 
-            # Compute color similarity (0..100) and keep top color hexes
-            color_similarity: Optional[float] = None
-            color_recs: List[str] = []
+                # ===== Hitung Color =====
+                available_colors = colors_by_product.get(p.id, [])
+                distances: List[Dict[str, float]] = []
+                best_delta: Optional[float] = None
+                reasons: List[str] = []
 
-            product_colors = product_colors_map.get(product.id, [])
-            product_color_distances: List[Dict[str, Any]] = []
+                if not available_colors:
+                    reasons.append("No available product colors for this item.")
+                    logger.debug("[Recs] product={} has no available colors", getattr(p, "id", None))
 
-            if recommended_lab_colors and product_colors:
-                for pcol in product_colors:
-                    try:
-                        prgb = color_utils.hex_to_rgb(pcol.hex_color)
-                        plab = color_utils.rgb_to_lab(prgb)
-                        min_de = min(color_utils.calculate_delta_e(plab, rec_lab) for rec_lab in recommended_lab_colors)
-                        product_color_distances.append({"hex": pcol.hex_color, "distance": min_de})
-                    except Exception:
-                        continue
+                if recommended_lab and available_colors:
+                    for pc in available_colors:
+                        try:
+                            hex_norm = _ensure_hex(pc.hex_color)
+                            if not hex_norm:
+                                reasons.append(f"Invalid product HEX '{pc.hex_color}' skipped.")
+                                logger.debug("[Recs] product={} invalid HEX color='{}'", p.id, pc.hex_color)
+                                continue
+                            plab = color_utils.rgb_to_lab(color_utils.hex_to_rgb(hex_norm))
+                            mind = min(color_utils.calculate_delta_e(plab, rec) for rec in recommended_lab)
+                            distances.append({"hex": hex_norm, "distance": mind})
+                            best_delta = mind if best_delta is None else min(best_delta, mind)
+                        except Exception as e:
+                            reasons.append(f"Error computing ΔE for '{getattr(pc,'hex_color',None)}': {e}")
+                            logger.error("[Recs] product={} color='{}' ΔE error: {}", p.id, getattr(pc,'hex_color',None), e)
 
-                product_color_distances.sort(key=lambda x: x["distance"])
-                color_recs = [x["hex"] for x in product_color_distances[:5]]
+                distances.sort(key=lambda x: x["distance"])
+                top_hexes = [d["hex"] for d in distances[:5]]
+                color_score = _color_match_score(best_delta)
 
-                if product_color_distances:
-                    color_similarity = _delta_e_to_similarity(product_color_distances[0]["distance"])
+                # ===== Hitung Compatibility =====
+                face_val = body_val = bmi_val = 0.0
+                if category == "hijab":
+                    face_val = float(face_scores.get((p.id, analysis_result.face_shape_id), 0) or 0)
+                    if face_val == 0:
+                        reasons.append("No face-shape compatibility row found for this product.")
+                elif category == "clothes":
+                    body_val = float(body_scores.get((p.id, analysis_result.body_shape_id), 0) or 0)
+                    bmi_val  = float(bmi_scores.get((p.id, analysis_result.bmi_category_id), 0) or 0)
+                    if body_val == 0:
+                        reasons.append("No body-shape compatibility row found for this product.")
+                    if bmi_val == 0:
+                        reasons.append("No BMI compatibility row found for this product.")
+
+                # ===== Gabung Skor =====
+                if category == "hijab":
+                    total = 0.7 * face_val + 0.3 * color_score
+                elif category == "clothes":
+                    compat_sum = body_val + bmi_val
+                    total = 0.5 * compat_sum + 0.5 * color_score
                 else:
-                    color_similarity = None
-            else:
-                # No palette or no colors — we just skip color signal
-                color_similarity = None
+                    # selain 2 kategori itu, skip
+                    logger.debug("[Recs] product={} skipped category raw='{}' normalized='{}'", p.id, raw_cat, category)
+                    continue
 
-            # Gather compatibility signals (0..100). Missing -> None
-            face_val = body_val = bmi_val = None
-
-            if _is_hijab_category(category):
-                face_val = face_scores.get((product.id, getattr(analysis_result, "face_shape_id", None)))
-                total = _weighted_score(
-                    {"face": face_val, "color": color_similarity},
-                    WEIGHTS["hijab"],
-                )
-                pdata["color_recommendations"] = color_recs
+                # Inject hasil per-produk
+                pdata["color_recommendations"] = top_hexes
                 pdata["score_breakdown"] = {
-                    "face": face_val,
-                    "color": color_similarity,
+                    "face": face_val if category == "hijab" else None,
+                    "body": body_val if category == "clothes" else None,
+                    "bmi":  bmi_val  if category == "clothes" else None,
+                    "color": round(color_score, 2) if (recommended_lab and available_colors) else 0.0,
+                    "reasons": reasons,  # supaya kamu tahu kenapa 0
                 }
-                pdata["total_score"] = round(total, 4)
-                hijab_ranked.append(pdata)
+                pdata["total_score"] = round(float(total), 2)
 
-            elif _is_clothes_category(category):
-                body_val = body_scores.get((product.id, getattr(analysis_result, "body_shape_id", None)))
-                bmi_val = bmi_scores.get((product.id, getattr(analysis_result, "bmi_category_id", None)))
-                total = _weighted_score(
-                    {"body": body_val, "bmi": bmi_val, "color": color_similarity},
-                    WEIGHTS["clothes"],
+                logger.debug(
+                    "[Recs] product={} cat={} score(face={}, body={}, bmi={}, color={}) total={} top_colors={}",
+                    getattr(p, "id", None),
+                    category,
+                    pdata["score_breakdown"]["face"],
+                    pdata["score_breakdown"]["body"],
+                    pdata["score_breakdown"]["bmi"],
+                    pdata["score_breakdown"]["color"],
+                    pdata["total_score"],
+                    top_hexes,
                 )
-                pdata["color_recommendations"] = color_recs
-                pdata["score_breakdown"] = {
-                    "body": body_val,
-                    "bmi": bmi_val,
-                    "color": color_similarity,
-                }
-                pdata["total_score"] = round(total, 4)
-                clothes_ranked.append(pdata)
 
-            else:
-                # Category didn't match any bucket: we can optionally put it into clothes as a fallback.
-                # Comment out if you want to exclude.
-                body_val = body_scores.get((product.id, getattr(analysis_result, "body_shape_id", None)))
-                bmi_val = bmi_scores.get((product.id, getattr(analysis_result, "bmi_category_id", None)))
-                total = _weighted_score(
-                    {"body": body_val, "bmi": bmi_val, "color": color_similarity},
-                    WEIGHTS["clothes"],
-                )
-                pdata["color_recommendations"] = color_recs
-                pdata["score_breakdown"] = {
-                    "body": body_val,
-                    "bmi": bmi_val,
-                    "color": color_similarity,
-                }
-                pdata["total_score"] = round(total, 4)
-                clothes_ranked.append(pdata)
+                if category == "hijab":
+                    ranked_hijab.append(pdata)
+                else:
+                    ranked_clothes.append(pdata)
 
-        hijab_ranked.sort(key=lambda x: x.get("total_score", 0.0), reverse=True)
-        clothes_ranked.sort(key=lambda x: x.get("total_score", 0.0), reverse=True)
+            except Exception as e:
+                logger.exception(f"[Recs] Unexpected error processing product id={getattr(p, 'id', None)}: {e}")
 
-        result = {
-            "hijab": hijab_ranked[:TOP_K_HIJAB],
-            "clothes": clothes_ranked[:TOP_K_CLOTHES],
+        ranked_hijab.sort(key=lambda x: x["total_score"], reverse=True)
+        ranked_clothes.sort(key=lambda x: x["total_score"], reverse=True)
+
+        logger.info("[Recs] Final counts -> hijab={} clothes={}", len(ranked_hijab), len(ranked_clothes))
+        return {
+            "hijab": ranked_hijab[:3],
+            "clothes": ranked_clothes[:3],
         }
-
-        logger.info("[Recs] Final results -> hijab=%d clothes=%d", len(result["hijab"]), len(result["clothes"]))
-        logger.info("[Recs] Returning recommendations: hijab=%d clothes=%d", len(result["hijab"]), len(result["clothes"]))
-
-        return result
