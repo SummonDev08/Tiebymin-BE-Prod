@@ -2,17 +2,17 @@ from fastapi import APIRouter, Depends, HTTPException
 import uuid
 from typing import List, Any, Dict
 
-from services.analysis.product_match_services import ProductRecommendationService
+from app.services.analysis.product_match_services import ProductRecommendationService
 
-from repositories.user_analysis_result_repository import UserAnalysisResultRepository
-from repositories.product_repository import ProductRepository, SQLAlchemyProductRepository
-from repositories.product_color_repository import ProductColorRepository
-from repositories.color_analysis_repository import ColorAnalysisRepository
-from repositories.product_face_shape_compatibility_repository import ProductFaceShapeCompatibilityRepository
-from repositories.product_body_shape_compatibility_repository import ProductBodyShapeCompatibilityRepository
-from repositories.product_bmi_compatibility_repository import ProductBmiCompatibilityRepository
+from app.repositories.user_analysis_result_repository import UserAnalysisResultRepository
+from app.repositories.product_repository import ProductRepository, SQLAlchemyProductRepository
+from app.repositories.product_color_repository import ProductColorRepository
+from app.repositories.color_analysis_repository import ColorAnalysisRepository
+from app.repositories.product_face_shape_compatibility_repository import ProductFaceShapeCompatibilityRepository
+from app.repositories.product_body_shape_compatibility_repository import ProductBodyShapeCompatibilityRepository
+from app.repositories.product_bmi_compatibility_repository import ProductBmiCompatibilityRepository
 
-from dependencies.dependencies import (
+from app.dependencies.dependencies import (
     get_db,
     get_user_analysis_result_repository,
     get_product_color_repository,
