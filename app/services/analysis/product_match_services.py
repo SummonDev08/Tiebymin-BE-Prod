@@ -35,14 +35,27 @@ class ProductRecommendationService:
         self.bmi_compat_repo = bmi_compat_repo
 
     def _safe_product_dict(self, product: Any) -> Dict[str, Any]:
+        # Get the first image from the images JSON array for thumbnail
+        images = getattr(product, "images", [])
+        thumbnail_url = None
+        if images and isinstance(images, list) and len(images) > 0:
+            thumbnail_url = images[0] if isinstance(images[0], str) else None
+        
         return {
             "id": str(getattr(product, "id", None)) if getattr(product, "id", None) else None,
             "name": getattr(product, "name", None),
             "category": (getattr(product, "category", "") or "").lower(),
             "description": getattr(product, "description", None),
-            "price": getattr(product, "price", None),
-            "slug": getattr(product, "slug", None),
-            "thumbnail_url": getattr(product, "thumbnail_url", None),
+            "price": getattr(product, "current_price", None),  # Changed from 'price' to 'current_price'
+            "original_price": getattr(product, "original_price", None),
+            "discount_percentage": getattr(product, "discount_percentage", None),
+            "brand": getattr(product, "brand", None),
+            "product_link": getattr(product, "product_link", None),
+            "thumbnail_url": thumbnail_url,  # Extract from images JSON
+            "average_rating": getattr(product, "average_rating", None),
+            "total_reviews": getattr(product, "total_reviews", None),
+            "size_range": getattr(product, "size_range", None),
+            "stock_quantity": getattr(product, "stock_quantity", None),
         }
 
     def get_recommendations(self, analysis_result_id: uuid.UUID) -> Dict[str, List[Dict[str, Any]]]:
@@ -159,28 +172,36 @@ class ProductRecommendationService:
                     # Process hijab products
                     if p["category"] == "hijab":
                         face_shape_id = getattr(analysis_result, "face_shape_id", None)
-                        total_score = face_scores.get((p["id"], face_shape_id), 0)
+                        # Convert UUID to match the key format
+                        product_uuid = uuid.UUID(p["id"]) if isinstance(p["id"], str) else p["id"]
+                        total_score = face_scores.get((product_uuid, face_shape_id), 0)
+                        
+                        logger.debug(f"Hijab {p['name']}: face_shape_id={face_shape_id}, score={total_score}, colors={len(top_5_colors)}")
                         
                         # More lenient condition: include if there's a face compatibility score OR color recommendations
                         if total_score > 0 or top_5_colors:
                             p["total_compatibility_score"] = float(total_score) if total_score > 0 else 0.1  # Small default score for color-only matches
                             ranked_hijabs.append(p)
-                            logger.debug(f"Added hijab: {p['name']} with score: {p['total_compatibility_score']}")
+                            logger.info(f"Added hijab: {p['name']} with score: {p['total_compatibility_score']}")
 
                     # Process clothes products
                     elif p["category"] == "clothes":
                         body_shape_id = getattr(analysis_result, "body_shape_id", None)
                         bmi_category_id = getattr(analysis_result, "bmi_category_id", None)
                         
-                        score1 = body_scores.get((p["id"], body_shape_id), 0)
-                        score2 = bmi_scores.get((p["id"], bmi_category_id), 0)
+                        # Convert UUID to match the key format
+                        product_uuid = uuid.UUID(p["id"]) if isinstance(p["id"], str) else p["id"]
+                        score1 = body_scores.get((product_uuid, body_shape_id), 0)
+                        score2 = bmi_scores.get((product_uuid, bmi_category_id), 0)
                         total_score = (score1 or 0) + (score2 or 0)
+                        
+                        logger.debug(f"Clothes {p['name']}: body_shape_id={body_shape_id}, bmi_category_id={bmi_category_id}, scores=({score1}, {score2}), colors={len(top_5_colors)}")
                         
                         # More lenient condition: include if there's any compatibility score OR color recommendations
                         if total_score > 0 or top_5_colors:
                             p["total_compatibility_score"] = float(total_score) if total_score > 0 else 0.1  # Small default score for color-only matches
                             ranked_clothes.append(p)
-                            logger.debug(f"Added clothes: {p['name']} with score: {p['total_compatibility_score']}")
+                            logger.info(f"Added clothes: {p['name']} with score: {p['total_compatibility_score']}")
 
                 except Exception as e:
                     logger.error(f"Error processing product {getattr(product, 'name', 'unknown')}: {e}")

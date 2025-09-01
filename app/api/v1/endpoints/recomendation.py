@@ -1,10 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException
 import uuid
 from typing import List, Any, Dict
-
-from loguru import logger
-
 from app.services.analysis.product_match_services import ProductRecommendationService
+from loguru import logger 
+
 from app.repositories.user_analysis_result_repository import UserAnalysisResultRepository
 from app.repositories.product_repository import ProductRepository
 from app.repositories.product_color_repository import ProductColorRepository
@@ -51,4 +50,3 @@ def get_product_recommendations_from_backend(
     except Exception as e:
         logger.error(f"Error in get_product_recommendations_from_backend: {e}")
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
-
