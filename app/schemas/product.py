@@ -1,7 +1,9 @@
+from __future__ import annotations
 import uuid
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from typing import Optional, List
 from datetime import datetime
+
 
 class ProductBase(BaseModel):
     name: str = Field(..., example="Classic White T-Shirt")
@@ -18,9 +20,13 @@ class ProductBase(BaseModel):
     images: List[str] = Field(..., example=["https://example.com/img1.jpg", "https://example.com/img2.jpg"])
     is_active: bool = Field(True)
     stock_quantity: int = Field(0)
-    
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class ProductCreate(ProductBase):
-    pass
+    id: Optional[uuid.UUID] = Field(default_factory=uuid.uuid4)
+
 
 class ProductUpdate(BaseModel):
     name: Optional[str] = None
@@ -38,10 +44,12 @@ class ProductUpdate(BaseModel):
     is_active: Optional[bool] = None
     stock_quantity: Optional[int] = None
 
+    model_config = ConfigDict(from_attributes=True)
+
+
 class Product(ProductBase):
     id: uuid.UUID
     created_at: datetime
     updated_at: datetime
-    
-    class Config:
-        orm_mode = True
+
+    model_config = ConfigDict(from_attributes=True)
