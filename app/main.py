@@ -7,7 +7,6 @@ from app.core.logging import setup_logging
 from app.api.v1.routers import api_router
 from app.core.middleware import setup_middleware
 
-
 # Setup logging
 setup_logging()
 
@@ -20,7 +19,7 @@ app = FastAPI(
 )
 
 # Setup Middleware
-# setup_middleware(app)
+setup_middleware(app)
 
 # Setup CORS middleware
 if settings.BACKEND_CORS_ORIGINS:
@@ -32,21 +31,17 @@ if settings.BACKEND_CORS_ORIGINS:
         allow_headers=["*"],
     )
 
-
 @app.on_event("startup")
 async def startup_event():
     logger.info(f"Starting {settings.PROJECT_NAME}")
     logger.info(f"Environment: {settings.ENVIRONMENT}")
     logger.info(f"API V1 URL: {settings.API_V1_STR}")
 
-
 @app.on_event("shutdown")
 async def shutdown_event():
     logger.info(f"Shutting down {settings.PROJECT_NAME}")
 
-
 app.include_router(api_router, prefix=settings.API_V1_STR)
-
 
 @app.get("/")
 async def root():
