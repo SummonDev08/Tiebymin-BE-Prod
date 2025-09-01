@@ -1,45 +1,22 @@
 import uuid
 from typing import List, Dict, Any, Iterable
 from collections import defaultdict
-
 from utils import color_utils
 
-from repositories.user_analysis_result_repository import UserAnalysisResultRepository
-from repositories.product_repository import ProductRepository
-from repositories.product_color_repository import ProductColorRepository
-from repositories.color_analysis_repository import ColorAnalysisRepository
-from repositories.product_face_shape_compatibility_repository import ProductFaceShapeCompatibilityRepository
-from repositories.product_body_shape_compatibility_repository import ProductBodyShapeCompatibilityRepository
-from repositories.product_bmi_compatibility_repository import ProductBmiCompatibilityRepository
+from app.repositories.user_analysis_result_repository import UserAnalysisResultRepository
+from app.repositories.product_repository import ProductRepository
+from app.repositories.product_color_repository import ProductColorRepository
+from app.repositories.color_analysis_repository import ColorAnalysisRepository
+from app.repositories.product_face_shape_compatibility_repository import ProductFaceShapeCompatibilityRepository
+from app.repositories.product_body_shape_compatibility_repository import ProductBodyShapeCompatibilityRepository
+from app.repositories.product_bmi_compatibility_repository import ProductBmiCompatibilityRepository
 
 
 def _safe_model_dump(obj: Any) -> Dict[str, Any]:
-    """
-    Works for both:
-    - Pydantic v2 models (has model_dump())
-    - SQLAlchemy ORM instances (fall back to attribute extraction)
-    """
-    if hasattr(obj, "model_dump"):  # Pydantic v2
+    if hasattr(obj, "model_dump"):
         return obj.model_dump()
-    # naive ORM to dict (reads __dict__ and drops private SQLAlchemy attrs)
-    data = {}
-    for k in dir(obj):
-        if k.startswith("_"):
-            continue
-        if k in ("metadata", "registry"):  # SQLAlchemy class attrs
-            continue
-        try:
-            v = getattr(obj, k)
-        except Exception:
-            continue
-        # exclude callables and SA Instrumented attrs you don't want
-        if callable(v):
-            continue
-        # best-effort: only include simple fields
-        if isinstance(v, (str, int, float, bool, type(None), uuid.UUID)):
-            data[k] = v
-    # In case the model has explicit columns, you can fine-tune later
-    return data
+    # Fallback (shouldn’t be needed when repos return Pydantic)
+    return {k: getattr(obj, k) for k in dir(obj) if not k.startswith("_")}
 
 
 class ProductRecommendationService:
@@ -51,7 +28,7 @@ class ProductRecommendationService:
         color_analysis_repo: ColorAnalysisRepository,
         face_shape_compat_repo: ProductFaceShapeCompatibilityRepository,
         body_shape_compat_repo: ProductBodyShapeCompatibilityRepository,
-        bmi_compat_repo: ProductBmiCompatibilityRepository
+        bmi_compat_repo: ProductBmiCompatibilityRepository,
     ):
         self.user_analysis_repo = user_analysis_repo
         self.product_repo = product_repo

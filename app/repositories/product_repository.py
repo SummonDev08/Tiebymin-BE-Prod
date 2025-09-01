@@ -30,8 +30,7 @@ class ProductRepository(ABC):
         ...
 
 
-class SQLAlchemyProductRepository(ProductRepository):
-
+class ProductRepositoryImpl(ProductRepository):
     def __init__(self, db_session: Session):
         self.db = db_session
 
