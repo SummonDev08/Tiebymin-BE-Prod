@@ -54,7 +54,6 @@ class ProductRecommendationService:
 
         recommended_lab_colors: List[List[float]] = []
         if color_analysis_details and getattr(color_analysis_details, "best_colour", None):
-            # diasumsikan best_colour adalah list of hex strings
             for hex_code in list(color_analysis_details.best_colour):
                 try:
                     rgb = color_utils.hex_to_rgb(hex_code)
@@ -68,7 +67,6 @@ class ProductRecommendationService:
         body_compat_data = self.body_shape_compat_repo.get_all()
         bmi_compat_data = self.bmi_compat_repo.get_all()
 
-        # 4) Index skor kompatibilitas
         face_scores = {
             (item.product_id, item.face_shape_id): item.compatibility_score
             for item in face_compat_data
@@ -82,7 +80,6 @@ class ProductRecommendationService:
             for item in bmi_compat_data
         }
 
-        # 5) Map warna produk
         product_colors_map: Dict[Any, List[Any]] = defaultdict(list)
         for color in all_product_colors:
             product_colors_map[color.product_id].append(color)
