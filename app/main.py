@@ -18,10 +18,8 @@ app = FastAPI(
     redirect_slashes=False,
 )
 
-# Setup Middleware
-setup_middleware(app)
+# setup_middleware(app)
 
-# Setup CORS middleware
 if settings.BACKEND_CORS_ORIGINS:
     app.add_middleware(
         CORSMiddleware,

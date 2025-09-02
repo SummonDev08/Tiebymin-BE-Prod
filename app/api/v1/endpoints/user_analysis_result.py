@@ -27,7 +27,6 @@ def get_all_user_analysis_results(
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=1000)
 ):
-    # Hanya ambil analysis results milik current_user
     return repo.get_by_user_id_paginated(
         user_id=current_user.id, 
         skip=skip, 
