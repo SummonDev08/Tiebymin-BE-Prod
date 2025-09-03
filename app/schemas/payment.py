@@ -1,5 +1,5 @@
 import uuid
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, EmailStr, HttpUrl
 from typing import Optional, Dict, Any
 from datetime import datetime
 from decimal import Decimal
@@ -13,7 +13,19 @@ class PaymentBase(BaseModel):
     payment_details: Optional[Dict[str, Any]] = None
 
 class PaymentCreate(PaymentBase):
-    pass
+    payer_email: EmailStr = Field(..., example="customer@example.com")
+    description: str = Field(..., example="Pembayaran order #123")
+    currency: str = Field(default="IDR", example="IDR")
+    success_redirect_url: Optional[HttpUrl] = Field(
+        None, example="https://tiebymin-ai.netlify.app/payment/success"
+    )
+    failure_redirect_url: Optional[HttpUrl] = Field(
+        None, example="https://tiebymin-ai.netlify.app/payment/failed"
+    )
+    callback_url: Optional[HttpUrl] = Field(
+        None, example="https://tiebymin-ai.netlify.app/payment/callback"
+    )
+
 
 class PaymentUpdate(BaseModel):
     status: Optional[str] = None

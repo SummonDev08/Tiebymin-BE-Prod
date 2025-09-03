@@ -1,5 +1,5 @@
 from fastapi import APIRouter
-from app.api.v1.endpoints import user, auth, bmi, body_shape, celebrity, face_shape, color_analysis, user_photo,user_analysis_result, analysis_feedback, product_bmi_compatibility, product_body_shape_compatibility, product_color_analysis_compatibility, product_color, product_face_shape_compatibility, analysis, color_analysis, order, promo_code, product, user_profile, recomendation
+from app.api.v1.endpoints import user, auth, bmi, body_shape, celebrity, face_shape, color_analysis, user_photo,user_analysis_result, analysis_feedback, product_bmi_compatibility, product_body_shape_compatibility, product_color_analysis_compatibility, product_color, product_face_shape_compatibility, analysis, color_analysis, order, promo_code, product, user_profile, recomendation, payment
 
 api_router = APIRouter()
 
@@ -9,6 +9,7 @@ api_router.include_router(analysis.router)
 api_router.include_router(user_profile.router)
 api_router.include_router(user_analysis_result.router)
 api_router.include_router(recomendation.router)
+api_router.include_router(payment.router)
 # CRUD Endpoints
 api_router.include_router(user.router)
 api_router.include_router(bmi.router)
