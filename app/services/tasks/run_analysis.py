@@ -39,12 +39,12 @@ async def run_full_analysis_core(
     body_shape_repo: BodyShapeRepository,
     photo_repo: UserPhotoRepository,
     bmi_repo: BMICategoryRepository,
-    celebrity_repo: CelebrityRepository,
+    # celebrity_repo: CelebrityRepository,
 ) -> Dict[str, Any]:
 
     bmi_service = BMIService(bmi_repo=bmi_repo)
     color_tone_service = ColorToneService()
-    celebrity_service = CelebrityMatchService(celebrity_repo=celebrity_repo)
+    celebrity_service = CelebrityMatchService()
     BUCKET_NAME = os.getenv("S3_BUCKET", os.getenv("MINIO_BUCKET", "user-photos"))
 
     face_shape_result = face_shape_service.predict(image_bytes=file_content)
@@ -72,7 +72,6 @@ async def run_full_analysis_core(
         "matched_celebrity_id": str(celebrity_id) if celebrity_id else None
     }
 
-    # Simpan result utama
     new_analysis_data = UserAnalysisResultCreate(
         user_id=user_id,
         analysis_details=analysis_details,

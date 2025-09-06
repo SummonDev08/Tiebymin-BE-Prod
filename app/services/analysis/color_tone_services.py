@@ -130,7 +130,6 @@ class ColorToneService:
 
         return skin_rgb, eye_rgb
 
-    # === PUBLIC API (return TIDAK diubah) ===
     def detect(self, image_bytes: bytes) -> Dict[str, Any]:
         try:
             image_pil = Image.open(io.BytesIO(image_bytes)).convert("RGB")
