@@ -55,6 +55,17 @@ def upload_file(file_path: str, object_name: str | None = None) -> str:
     print(f"✅ Upload sukses: s3://{S3_BUCKET}/{object_name} ({content_type})")
     return object_name
 
+def download_file(object_name: str) -> bytes | None:
+    try:
+        response = s3_client.get_object(Bucket=S3_BUCKET, Key=object_name)
+        return response['Body'].read()
+    except s3_client.exceptions.NoSuchKey:
+        print(f"ERROR: File tidak ditemukan di S3: s3://{S3_BUCKET}/{object_name}")
+        return None
+    except Exception as e:
+        print(f"ERROR: Gagal mengunduh dari S3: {e}")
+        return None
+
 def ensure_inline_metadata(object_key: str, content_type: str | None = None) -> None:
     if not content_type:
         content_type = guess_content_type(object_key)
