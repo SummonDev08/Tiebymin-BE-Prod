@@ -1,55 +1,53 @@
-import os
-from typing import Optional, List, Union, Any
-from pydantic import AnyHttpUrl, field_validator, ValidationInfo, ConfigDict
+# app/core/config.py
+from typing import Optional, List, Union
+from pydantic import AnyHttpUrl, validator
 from pydantic_settings import BaseSettings
-from dotenv import load_dotenv
-
-load_dotenv()
+import json
 
 class Settings(BaseSettings):
-    # ======================
-    # Project Information
-    # ======================
     API_V1_STR: str = "/v1"
     PROJECT_NAME: str = "Tiebymin BE V2 - Production"
-    ENVIRONMENT: str = "development"
 
     # ======================
-    # Database (PostgreSQL)
+    # Database
     # ======================
     DATABASE_URL: str
-
-    # ======================
-    # Auth / JWT
-    # ======================
-    SECRET_KEY: str = "change-this-in-production"
-    ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
-
-    # ======================
-    # Google OAuth
-    # ======================
-    GOOGLE_CLIENT_ID: Optional[str] = None
-    GOOGLE_CLIENT_SECRET: Optional[str] = None
-    GOOGLE_REDIRECT_URI: Optional[str] = None
-    GOOGLE_POST_LOGIN_REDIRECT: str = "http://localhost:3000"
-
-    # ======================
-    # Object Storage (S3/MinIO)
-    # ======================
-    S3_ENDPOINT_URL: str
-    S3_ACCESS_KEY: str
-    S3_SECRET_KEY: str
-    S3_BUCKET: str = "user-photos"
-    S3_REGION: str = "auto"
-
+    SYNC_DATABASE_URL: str
+    MODEL_PATH: Optional[str] = None
+    
     # ======================
     # Midtrans Payment Gateway
     # ======================
     MIDTRANS_IS_PRODUCTION: bool = False
     MIDTRANS_SERVER_KEY: str
     MIDTRANS_CLIENT_KEY: str
-    
+
+    # ======================
+    # Auth / JWT
+    # ======================
+    SECRET_KEY: str
+    ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+
+    # ======================
+    # Google OAuth
+    # ======================
+    GOOGLE_CLIENT_ID: str
+    GOOGLE_CLIENT_SECRET: str
+    # Optional so we can derive from PUBLIC_BASE_URL if not provided
+    GOOGLE_REDIRECT_URI: Optional[str] = None
+    GOOGLE_POST_LOGIN_REDIRECT: Optional[str] = None
+
+    ENVIRONMENT: str = "production"
+
+    # ======================
+    # Object Storage (MinIO)
+    # ======================
+    MINIO_ENDPOINT: str
+    MINIO_ACCESS_KEY: str
+    MINIO_SECRET_KEY: str
+    MINIO_BUCKET: str = "user-photos"
+
     # ======================
     # Models / Misc
     # ======================
@@ -59,33 +57,42 @@ class Settings(BaseSettings):
     # ======================
     # CORS
     # ======================
-    BACKEND_CORS_ORIGINS: List[AnyHttpUrl] = []
+    BACKEND_CORS_ORIGINS: Union[str, List[str]] = [
+        "http://localhost:3001",
+        "http://localhost:3000",
+        "http://localhost:3002",
+        "https://tiebymin-ai.vercel.app",
+    ]
 
-    @field_validator("BACKEND_CORS_ORIGINS", mode='before')
+    @validator("BACKEND_CORS_ORIGINS", pre=True)
     @classmethod
-    def assemble_cors_origins(cls, v: Any) -> Union[List[str], str]:
-        if isinstance(v, str) and not v.startswith("["):
-            return [i.strip() for i in v.split(",")]
-        elif isinstance(v, list):
-            return v
-        return []
+    def parse_cors_origins(cls, v):
+        if isinstance(v, str):
+            try:
+                return json.loads(v)
+            except json.JSONDecodeError:
+                return [origin.strip() for origin in v.split(",") if origin.strip()]
+        return v
 
-    @field_validator("GOOGLE_REDIRECT_URI", mode='before')
+    @validator("GOOGLE_REDIRECT_URI", pre=True)
     @classmethod
-    def build_google_redirect_uri(cls, v: Optional[str], info: ValidationInfo) -> str:
+    def build_google_redirect_uri(cls, v, values):
+        # If explicitly provided, just use it.
         if v:
             return v
-        
-        public_base = info.data.get("PUBLIC_BASE_URL")
-        api_v1 = info.data.get("API_V1_STR", "/v1")
-        
+
+        # Else derive from PUBLIC_BASE_URL.
+        public_base = values.get("PUBLIC_BASE_URL")
+        api_v1 = values.get("API_V1_STR", "/v1")
         if public_base:
             base_url = str(public_base).rstrip("/")
             return f"{base_url}{api_v1}/auth/google/callback"
-            
+
+        # Fallback for local dev
         return "http://localhost:8000/v1/auth/google/callback"
 
-    model_config = ConfigDict(case_sensitive=True, env_file=".env")
-
+    class Config:
+        env_file = ".env"
+        case_sensitive = True
 
 settings = Settings()
