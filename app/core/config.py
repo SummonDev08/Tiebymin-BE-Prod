@@ -21,7 +21,8 @@ class Settings(BaseSettings):
     MIDTRANS_IS_PRODUCTION: bool = False
     MIDTRANS_SERVER_KEY: str
     MIDTRANS_CLIENT_KEY: str
-
+    FRONTEND_ANALYSIS_REDIRECT_URL: Optional[AnyHttpUrl] = None
+    
     # ======================
     # Auth / JWT
     # ======================
