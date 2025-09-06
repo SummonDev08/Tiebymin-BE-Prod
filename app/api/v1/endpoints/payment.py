@@ -88,11 +88,14 @@ async def create_payment_for_user(
         "phone": user.phone or ""
     }
     
+    finish_redirect_url = _finish_url(str(new_order.id))
+    
     try:
         transaction = midtrans_service.create_transaction(
             order_id=str(new_order.id),
             gross_amount=int(amount),
-            customer_details=customer_details
+            customer_details=customer_details,
+            finish_redirect_url=finish_redirect_url
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Midtrans error: {str(e)}")
@@ -110,8 +113,10 @@ async def create_payment_for_user(
     
     return {
         "redirect_url": transaction.get('redirect_url'),
+        "finish_url": finish_redirect_url,  
         "order_id": str(new_order.id)
     }
+
 
 @router.post("/webhook")
 async def midtrans_webhook(
