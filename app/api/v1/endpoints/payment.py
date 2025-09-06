@@ -5,8 +5,6 @@ from decimal import Decimal
 
 from app.schemas.payment import PaymentCreate
 from app.schemas.order import OrderCreate, OrderUpdate
-from app.schemas.guest_user import GuestUserCreateWithData
-
 from app.repositories.order_repository import OrderRepository
 from app.repositories.payment_repository import PaymentRepository
 from app.repositories.user_repository import UserRepository
@@ -18,30 +16,29 @@ from app.services.storage.storage_service import upload_file
 
 router = APIRouter(prefix="/payments", tags=["Payments"])
 
-@router.post("/create-for-guest")
-async def create_payment_for_guest(
-    background_tasks: BackgroundTasks,
-    first_name: str = Form(...),
-    last_name: str = Form(...),
-    email: str = Form(...),
-    phone_number: str = Form(...),
+@router.post("/create-for-user")
+async def create_payment_for_user(
+    user_id: uuid.UUID = Form(...),
+    
     tinggi_badan: float = Form(...),
     berat_badan: float = Form(...),
     umur: int = Form(...),
     body_shape_id: uuid.UUID = Form(...),
     amount: Decimal = Form(...),
     foto_wajah: UploadFile = File(...),
+    
     order_repo: OrderRepository = Depends(get_order_repository),
     payment_repo: PaymentRepository = Depends(get_payment_repository),
     user_repo: UserRepository = Depends(get_user_repository)
 ) -> Dict[str, Any]:
     
-    guest_user_data = {"first_name": first_name, "last_name": last_name, "email": email, "phone_number": phone_number}
-    new_user = user_repo.create_guest(guest_user_data)
+    user = user_repo.get_by_id(user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
 
     file_content = await foto_wajah.read()
     file_name = f"{uuid.uuid4()}_{foto_wajah.filename}"
-    original_photo_key = f"orders/temp/{new_user.id}/{file_name}"
+    original_photo_key = f"orders/temp/{user.id}/{file_name}"
     upload_file(file_content, original_photo_key, foto_wajah.content_type)
     
     analysis_input_data = {
@@ -53,7 +50,7 @@ async def create_payment_for_guest(
     }
 
     order_data = OrderCreate(
-        user_id=new_user.id,
+        user_id=user.id,
         status="AWAITING_PAYMENT",
         original_amount=amount,
         final_amount=amount,
@@ -61,7 +58,13 @@ async def create_payment_for_guest(
     )
     new_order = order_repo.create(order_data)
 
-    customer_details = {"first_name": first_name, "last_name": last_name, "email": email, "phone": phone_number}
+    customer_details = {
+        "first_name": user.first_name,
+        "last_name": user.last_name,
+        "email": user.email,
+        "phone": user.phone
+    }
+    
     try:
         transaction = midtrans_service.create_transaction(str(new_order.id), int(amount), customer_details)
     except Exception as e:
