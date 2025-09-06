@@ -1,5 +1,5 @@
 import uuid
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from typing import Optional, Dict, Any
 from datetime import datetime
 from decimal import Decimal
@@ -19,3 +19,10 @@ class OrderCreate(OrderBase):
 class OrderUpdate(BaseModel):
     analysis_result_id: Optional[uuid.UUID] = None
     status: Optional[str] = None
+
+class Order(OrderBase):
+    id: uuid.UUID
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
