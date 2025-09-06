@@ -1,5 +1,5 @@
 import uuid
-from sqlalchemy import Column, DateTime, UUID, Text, Numeric
+from sqlalchemy import Column, DateTime, UUID, Text, Numeric, JSON
 from datetime import datetime
 from app.db.session import Base
 
@@ -13,5 +13,6 @@ class OrderModel(Base):
     original_amount = Column(Numeric(10, 2), nullable=False)
     discount_amount = Column(Numeric(10, 2), nullable=False, default=0)
     final_amount = Column(Numeric(10, 2), nullable=False)
+    input_data = Column(JSON, nullable=True)
     created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
     updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)

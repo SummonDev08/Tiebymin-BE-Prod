@@ -1,6 +1,6 @@
 import uuid
 from pydantic import BaseModel, Field
-from typing import Optional
+from typing import Optional, Dict, Any
 from datetime import datetime
 from decimal import Decimal
 
@@ -11,6 +11,7 @@ class OrderBase(BaseModel):
     original_amount: Decimal
     discount_amount: Decimal = Field(0)
     final_amount: Decimal
+    input_data: Optional[Dict[str, Any]] = None
 
 class OrderCreate(OrderBase):
     pass
@@ -18,11 +19,3 @@ class OrderCreate(OrderBase):
 class OrderUpdate(BaseModel):
     analysis_result_id: Optional[uuid.UUID] = None
     status: Optional[str] = None
-    
-class Order(OrderBase):
-    id: uuid.UUID
-    created_at: datetime
-    updated_at: datetime
-
-    class Config:
-        orm_mode = True

@@ -1,6 +1,6 @@
+import uuid
 from pydantic import BaseModel, Field, EmailStr
 from decimal import Decimal
-import uuid
 
 class GuestCustomerDetails(BaseModel):
     first_name: str = Field(..., example="Budi")
