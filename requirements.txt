@@ -21,3 +21,4 @@ loguru
 boto3
 python-jose
 passlib
+midtransclient
