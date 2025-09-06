@@ -24,57 +24,9 @@ ORDERS_API = "https://minecraft-server-tiebymin-be-production.dgrttk.easypanel.h
 def _to_int_idr_from_str(amount_str: str) -> int:
     return int(Decimal(amount_str).quantize(Decimal("1")))
 
-
 def _finish_url(analysis_result_id: str) -> str:
-    base = str(settings.FRONTEND_ANALYSIS_REDIRECT_URL).rstrip("/") + "/"
-    return urljoin(base, f"ai-overview?result={analysis_result_id}")
-
-
-@router.post("/create-by-analysis")
-def create_payment_by_analysis(analysis_result_id: str) -> Dict[str, Any]:
-    try:
-        resp = requests.get(ORDERS_API, headers={"accept": "application/json"}, timeout=15)
-    except requests.RequestException as e:
-        raise HTTPException(status_code=502, detail=f"Failed to reach Orders API: {e}")
-    if resp.status_code != 200:
-        raise HTTPException(status_code=resp.status_code, detail=f"Orders API error: {resp.text}")
-    data = resp.json()
-    orders = data if isinstance(data, list) else (data.get("items") or data.get("results") or [])
-    if not isinstance(orders, list):
-        raise HTTPException(status_code=502, detail="Unexpected Orders API response format")
-    match = next((o for o in orders if str(o.get("analysis_result_id")) == str(analysis_result_id)), None)
-    if not match:
-        raise HTTPException(status_code=404, detail="Order with given analysis_result_id not found")
-    order_id = str(match.get("id") or analysis_result_id)
-    amount_str = str(match.get("final_amount") or match.get("original_amount") or "0")
-    gross_amount = _to_int_idr_from_str(amount_str)
-    if gross_amount <= 0:
-        raise HTTPException(status_code=422, detail="Gross amount must be > 0")
-    customer_details = {
-        "first_name": "User",
-        "last_name": "",
-        "email": "user@example.com",
-        "phone": None,
-    }
-    finish_redirect_url = _finish_url(analysis_result_id)
-    try:
-        transaction = midtrans_service.create_transaction(
-            order_id=order_id,
-            gross_amount=gross_amount,
-            customer_details=customer_details,
-            finish_redirect_url=finish_redirect_url,
-        )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Midtrans error: {str(e)}")
-    return {
-        "order_id": order_id,
-        "analysis_result_id": analysis_result_id,
-        "finish_redirect_url": finish_redirect_url,
-        "midtrans": {
-            "token": transaction.get("token"),
-            "redirect_url": transaction.get("redirect_url"),
-        },
-    }
+    base = str(settings.FRONTEND_ANALYSIS_REDIRECT_URL).rstrip("/")
+    return f"{base}/ai-overview?result={analysis_result_id}"
 
 @router.post("/create-for-user")
 async def create_payment_for_user(
@@ -92,10 +44,25 @@ async def create_payment_for_user(
     user = user_repo.get_by_id(user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+    
+    if not foto_wajah.content_type or not foto_wajah.content_type.startswith('image/'):
+        raise HTTPException(status_code=422, detail="File must be an image")
+    
+    if amount <= 0:
+        raise HTTPException(status_code=422, detail="Amount must be greater than 0")
+    
     file_content = await foto_wajah.read()
+    if len(file_content) == 0:
+        raise HTTPException(status_code=422, detail="Uploaded file is empty")
+    
     file_name = f"{uuid.uuid4()}_{foto_wajah.filename}"
     original_photo_key = f"orders/temp/{user.id}/{file_name}"
-    upload_from_bytes(file_content, original_photo_key, foto_wajah.content_type)
+    
+    try:
+        upload_from_bytes(file_content, original_photo_key, foto_wajah.content_type)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"File upload failed: {str(e)}")
+    
     analysis_input_data = {
         "tinggi_badan": tinggi_badan,
         "berat_badan": berat_badan,
@@ -103,6 +70,7 @@ async def create_payment_for_user(
         "body_shape_id": str(body_shape_id),
         "original_photo_key": original_photo_key,
     }
+    
     order_data = OrderCreate(
         user_id=user.id,
         status="AWAITING_PAYMENT",
@@ -110,17 +78,25 @@ async def create_payment_for_user(
         final_amount=amount,
         input_data=analysis_input_data
     )
+    
     new_order = order_repo.create(order_data)
+    
     customer_details = {
-        "first_name": user.first_name,
-        "last_name": user.last_name,
-        "email": user.email,
-        "phone": user.phone
+        "first_name": user.first_name or "User",
+        "last_name": user.last_name or "",
+        "email": user.email or "user@example.com",
+        "phone": user.phone or ""
     }
+    
     try:
-        transaction = midtrans_service.create_transaction(str(new_order.id), int(amount), customer_details)
+        transaction = midtrans_service.create_transaction(
+            order_id=str(new_order.id),
+            gross_amount=int(amount),
+            customer_details=customer_details
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Midtrans error: {str(e)}")
+    
     payment_data = PaymentCreate(
         order_id=new_order.id,
         payment_gateway="midtrans",
@@ -129,29 +105,58 @@ async def create_payment_for_user(
         amount=amount,
         payment_details=transaction
     )
+    
     payment_repo.create(payment_data)
-    return {"redirect_url": transaction.get('redirect_url'), "order_id": new_order.id}
+    
+    return {
+        "redirect_url": transaction.get('redirect_url'),
+        "order_id": str(new_order.id)
+    }
 
 @router.post("/webhook")
 async def midtrans_webhook(
     request: Request,
     background_tasks: BackgroundTasks,
-    order_repo: OrderRepository = Depends(get_order_repository)
+    order_repo: OrderRepository = Depends(get_order_repository),
+    payment_repo: PaymentRepository = Depends(get_payment_repository)
 ):
-    notification = await request.json()
+    try:
+        notification = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON payload")
+    
     if not midtrans_service.verify_notification(notification):
         raise HTTPException(status_code=403, detail="Invalid signature")
     
     order_id = notification.get('order_id')
     transaction_status = notification.get('transaction_status')
     
-    order = order_repo.get_by_id(uuid.UUID(order_id))
+    if not order_id:
+        raise HTTPException(status_code=400, detail="Missing order_id")
     
+    try:
+        order_uuid = uuid.UUID(order_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid order_id format")
+    
+    order = order_repo.get_by_id(order_uuid)
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
+    
     if transaction_status == 'settlement' and order.status != 'PAID':
         order_repo.update(order.id, OrderUpdate(status='PAID'))
+        
+        payment = payment_repo.get_by_order_id(order.id)
+        if payment:
+            payment_repo.update(payment.id, {"status": "SUCCESS"})
+        
         background_tasks.add_task(run_full_analysis_task, order_id=order.id)
-    elif transaction_status in ['cancel', 'expire', 'deny']:
+        
+    elif transaction_status in ['cancel', 'expire', 'deny', 'failure']:
         order_repo.update(order.id, OrderUpdate(status='FAILED'))
+        
+        payment = payment_repo.get_by_order_id(order.id)
+        if payment:
+            payment_repo.update(payment.id, {"status": "FAILED"})
+    
     return {"status": "ok"}
