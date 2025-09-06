@@ -8,25 +8,24 @@ from app.schemas.order import OrderCreate, OrderUpdate
 from app.repositories.order_repository import OrderRepository
 from app.repositories.payment_repository import PaymentRepository
 from app.repositories.user_repository import UserRepository
-from app.dependencies.dependencies import get_order_repository, get_payment_repository, get_user_repository
+from app.dependencies import get_order_repository, get_payment_repository, get_user_repository
 
 from app.services.payment.midtrans_service import midtrans_service
 from app.services.analysis.analysis_runner import run_full_analysis_task
-from app.services.storage.storage_service import upload_file
+# Ubah impor untuk memanggil fungsi yang benar
+from app.services.storage.storage_service import upload_from_bytes
 
 router = APIRouter(prefix="/payments", tags=["Payments"])
 
 @router.post("/create-for-user")
 async def create_payment_for_user(
     user_id: uuid.UUID = Form(...),
-    
     tinggi_badan: float = Form(...),
     berat_badan: float = Form(...),
     umur: int = Form(...),
     body_shape_id: uuid.UUID = Form(...),
     amount: Decimal = Form(...),
     foto_wajah: UploadFile = File(...),
-    
     order_repo: OrderRepository = Depends(get_order_repository),
     payment_repo: PaymentRepository = Depends(get_payment_repository),
     user_repo: UserRepository = Depends(get_user_repository)
@@ -39,7 +38,9 @@ async def create_payment_for_user(
     file_content = await foto_wajah.read()
     file_name = f"{uuid.uuid4()}_{foto_wajah.filename}"
     original_photo_key = f"orders/temp/{user.id}/{file_name}"
-    upload_file(file_content, original_photo_key, foto_wajah.content_type)
+    
+    # Ganti pemanggilan fungsi di sini
+    upload_from_bytes(file_content, original_photo_key, foto_wajah.content_type)
     
     analysis_input_data = {
         "tinggi_badan": tinggi_badan,
@@ -81,7 +82,6 @@ async def create_payment_for_user(
     payment_repo.create(payment_data)
 
     return {"redirect_url": transaction.get('redirect_url'), "order_id": new_order.id}
-
 
 @router.post("/webhook")
 async def midtrans_webhook(
