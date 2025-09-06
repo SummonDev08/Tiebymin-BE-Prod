@@ -21,13 +21,13 @@ from app.repositories.order_repository import OrderRepository, OrderRepositoryIm
 from app.repositories.promo_code_repository import PromoCodeRepository, PromoCodeRepositoryImpl
 from app.repositories.product_repository import ProductRepository, ProductRepositoryImpl
 # from app.repositories.guest_user_repository import GuestUserRepository, GuestUserRepositoryImpl
+from app.repositories.payment_repository import PaymentRepository, PaymentRepositoryImpl
 
+def get_payment_repository(db: Session = Depends(get_db)) -> PaymentRepository:
+    return PaymentRepositoryImpl(db_session=db)
 
 def get_user_repository(db: Session = Depends(get_db)) -> UserRepository:
     return UserRepositoryImpl(db_session=db)
-
-# def get_guest_user_repository(db: Session = Depends(get_db)) -> GuestUserRepository:
-#     return GuestUserRepositoryImpl(db_session=db)
 
 def get_bmi_repository(db: Session = Depends(get_db)) -> BMICategoryRepository:
     return BMICategoryRepositoryImpl(db_session=db)
@@ -52,9 +52,6 @@ def get_analysis_feedback_repository(db: Session = Depends(get_db)) -> AnalysisF
 
 def get_user_analysis_result_repository(db: Session = Depends(get_db)) -> UserAnalysisResultRepository:
     return UserAnalysisResultRepositoryImpl(db_session=db)
-
-# def get_analysis_session_repository(db: Session = Depends(get_db)) -> AnalysisSessionRepository:
-#     return AnalysisSessionRepositoryImpl(db_session=db)
 
 def get_product_repository(db: Session = Depends(get_db)) -> ProductRepository:
     return ProductRepositoryImpl(db_session=db)
