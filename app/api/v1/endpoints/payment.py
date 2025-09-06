@@ -8,7 +8,7 @@ from app.schemas.order import OrderCreate, OrderUpdate
 from app.repositories.order_repository import OrderRepository
 from app.repositories.payment_repository import PaymentRepository
 from app.repositories.user_repository import UserRepository
-from app.dependencies import get_order_repository, get_payment_repository, get_user_repository
+from app.dependencies.dependencies import get_order_repository, get_payment_repository, get_user_repository
 
 from app.services.payment.midtrans_service import midtrans_service
 from app.services.analysis.analysis_runner import run_full_analysis_task
