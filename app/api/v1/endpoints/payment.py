@@ -15,6 +15,7 @@ from app.services.payment.midtrans_service import midtrans_service
 from app.services.analysis.analysis_runner import run_full_analysis_task
 from app.services.storage.storage_service import upload_from_bytes
 from app.core.config import settings
+from urllib.parse import urljoin
 
 router = APIRouter(prefix="/payments", tags=["Payments"])
 
@@ -23,9 +24,11 @@ ORDERS_API = "https://minecraft-server-tiebymin-be-production.dgrttk.easypanel.h
 def _to_int_idr_from_str(amount_str: str) -> int:
     return int(Decimal(amount_str).quantize(Decimal("1")))
 
+
 def _finish_url(analysis_result_id: str) -> str:
-    base = settings.FRONTEND_ANALYSIS_REDIRECT_URL.rstrip("/")
-    return f"{base}/ai-overview?result={analysis_result_id}"
+    base = str(settings.FRONTEND_ANALYSIS_REDIRECT_URL).rstrip("/") + "/"
+    return urljoin(base, f"ai-overview?result={analysis_result_id}")
+
 
 @router.post("/create-by-analysis")
 def create_payment_by_analysis(analysis_result_id: str) -> Dict[str, Any]:
