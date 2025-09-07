@@ -29,23 +29,27 @@ async def create_payment_for_user(
     payment_repo: PaymentRepository = Depends(get_payment_repository),
     user_repo: UserRepository = Depends(get_user_repository)
 ) -> Dict[str, Any]:
-    
+
     user = user_repo.get_by_id(user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    file_content = await foto_wajah.read()
-    file_name = f"{uuid.uuid4()}_{foto_wajah.filename}"
-    original_photo_key = f"orders/temp/{user.id}/{file_name}"
-    
-    upload_from_bytes(file_content, original_photo_key, foto_wajah.content_type)
-    
+    file_bytes = await foto_wajah.read()
+    filename = f"{uuid.uuid4()}_{foto_wajah.filename}"
+    # Fixed: Use consistent path format with user_id in path
+    original_photo_key = f"{user.id}/{filename}"
+
+    content_type = foto_wajah.content_type or "application/octet-stream"
+    upload_from_bytes(file_bytes, original_photo_key, content_type)
+
     analysis_input_data = {
         "tinggi_badan": tinggi_badan,
         "berat_badan": berat_badan,
         "umur": umur,
         "body_shape_id": str(body_shape_id),
         "original_photo_key": original_photo_key,
+        "foto_filename": filename,  # Added for analysis_runner
+        "foto_mime": content_type,  # Added for analysis_runner
     }
 
     order_data = OrderCreate(
@@ -58,52 +62,67 @@ async def create_payment_for_user(
     new_order = order_repo.create(order_data)
 
     customer_details = {
-        "first_name": user.first_name,
-        "last_name": user.last_name,
-        "email": user.email,
-        "phone": user.phone
+        "first_name": getattr(user, "first_name", None),
+        "last_name": getattr(user, "last_name", None),
+        "email": getattr(user, "email", None),
+        "phone": getattr(user, "phone", None),
     }
-    
+
     try:
-        transaction = midtrans_service.create_transaction(str(new_order.id), int(amount), customer_details)
+        gross_amount = int(Decimal(amount))
+        transaction = midtrans_service.create_transaction(str(new_order.id), gross_amount, customer_details)
     except Exception as e:
+        try:
+            order_repo.update(new_order.id, OrderUpdate(status="FAILED"))
+        except Exception:
+            pass
         raise HTTPException(status_code=500, detail=f"Midtrans error: {str(e)}")
 
     payment_data = PaymentCreate(
         order_id=new_order.id,
         payment_gateway="midtrans",
-        gateway_transaction_id=transaction.get('token'),
+        gateway_transaction_id=transaction.get("token"),
         status="PENDING",
         amount=amount,
         payment_details=transaction
     )
     payment_repo.create(payment_data)
 
-    return {"redirect_url": transaction.get('redirect_url'), "order_id": new_order.id}
+    return {
+        "redirect_url": transaction.get("redirect_url"),
+        "order_id": new_order.id
+    }
 
 @router.post("/webhook")
 async def midtrans_webhook(
     request: Request,
     background_tasks: BackgroundTasks,
-    order_repo: OrderRepository = Depends(get_order_repository)
+    order_repo: OrderRepository = Depends(get_order_repository),
 ):
     notification = await request.json()
-    
+
     if not midtrans_service.verify_notification(notification):
         raise HTTPException(status_code=403, detail="Invalid signature")
 
-    order_id = notification.get('order_id')
-    transaction_status = notification.get('transaction_status')
-    
-    order = order_repo.get_by_id(uuid.UUID(order_id))
+    order_id_str = notification.get("order_id")
+    transaction_status = notification.get("transaction_status")
+
+    try:
+        order_uuid = uuid.UUID(order_id_str)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid order_id")
+
+    order = order_repo.get_by_id(order_uuid)
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
-    if transaction_status == 'settlement' and order.status != 'PAID':
-        order_repo.update(order.id, OrderUpdate(status='PAID'))
+    if transaction_status == "settlement" and order.status != "PAID":
+        order_repo.update(order.id, OrderUpdate(status="PAID"))
+        # Jalankan analisis full di background
         background_tasks.add_task(run_full_analysis_task, order_id=order.id)
-        
-    elif transaction_status in ['cancel', 'expire', 'deny']:
-        order_repo.update(order.id, OrderUpdate(status='FAILED'))
-        
+
+    elif transaction_status in ["cancel", "expire", "deny"]:
+        if order.status not in ["FAILED", "PAID"]:
+            order_repo.update(order.id, OrderUpdate(status="FAILED"))
+
     return {"status": "ok"}

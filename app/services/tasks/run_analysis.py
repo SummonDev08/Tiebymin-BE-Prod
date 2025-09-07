@@ -9,7 +9,7 @@ from app.services.analysis.color_tone_services import ColorToneService
 from app.services.analysis.face_landmark_service import face_landmark_service
 from app.services.analysis.celebrity_match_services import CelebrityMatchService
 
-from app.services.storage.storage_service import upload_file
+from app.services.storage.storage_service import upload_file, build_public_url
 from app.utils.storage_path import to_object_key
 
 from app.schemas.user_analysis_result import UserAnalysisResultCreate
@@ -85,6 +85,7 @@ async def run_full_analysis_core(
     created_result = result_repo.create(new_analysis_data)
     analysis_result_id = created_result.id
 
+    # Fixed: Upload original photo with consistent path format
     tmp_orig = f"/tmp/{foto_filename}"
     with open(tmp_orig, "wb") as f:
         f.write(file_content)
@@ -92,12 +93,14 @@ async def run_full_analysis_core(
         tmp_orig,
         object_name=f"{analysis_result_id}/face_original_{foto_filename}"
     )
-    original_key = to_object_key(original_key, BUCKET_NAME)
+    
+    # Fixed: Generate proper public URL
+    original_url = build_public_url(original_key)
 
     photo_repo.create(UserPhotoCreate(
         analysis_result_id=analysis_result_id,
         photo_type="face_original",
-        file_path=original_key,            
+        file_path=original_url,  # Store full URL instead of key
         original_filename=foto_filename,
         file_size=len(file_content),
         mime_type=foto_mime
@@ -112,12 +115,14 @@ async def run_full_analysis_core(
         tmp_annot,
         object_name=f"{analysis_result_id}/annotated_{foto_filename}.png"
     )
-    annotated_key = to_object_key(annotated_key, BUCKET_NAME)
+    
+    # Fixed: Generate proper public URL for annotated image
+    annotated_url = build_public_url(annotated_key)
 
     photo_repo.create(UserPhotoCreate(
         analysis_result_id=analysis_result_id,
         photo_type="face_landmarked",
-        file_path=annotated_key,        
+        file_path=annotated_url,  # Store full URL instead of key
         original_filename=f"annotated_{foto_filename}.png",
         file_size=len(annotated_bytes),
         mime_type="image/png",
@@ -125,6 +130,13 @@ async def run_full_analysis_core(
         analysis_metadata=blendshape_data,
         processed_at=datetime.utcnow()
     ))
+
+    # Clean up temporary files
+    try:
+        os.remove(tmp_orig)
+        os.remove(tmp_annot)
+    except Exception as e:
+        print(f"Warning: Could not clean up temp files: {e}")
 
     return {
         "message": "Analysis completed and results saved successfully.",
