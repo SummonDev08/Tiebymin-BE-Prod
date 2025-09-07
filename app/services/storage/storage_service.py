@@ -45,7 +45,7 @@ def build_public_url(object_key: str) -> str:
         )
 
     encoded_key = quote(key, safe="/")
-    return f"{S3_PUBLIC_BASE_URL}/{S3_BUCKET}/{encoded_key}"
+    return f"{S3_BUCKET}/{encoded_key}"
 
 def upload_file(file_path: str, object_name: str | None = None) -> str:
     import os as _os
