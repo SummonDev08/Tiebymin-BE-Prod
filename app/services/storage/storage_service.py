@@ -11,10 +11,13 @@ S3_ACCESS_KEY_ID = os.getenv("S3_ACCESS_KEY_ID", os.getenv("MINIO_ROOT_USER", ""
 S3_SECRET_ACCESS_KEY = os.getenv("S3_SECRET_ACCESS_KEY", os.getenv("MINIO_ROOT_PASSWORD", ""))
 S3_USE_SSL = os.getenv("S3_USE_SSL", "true").lower() == "true"
 S3_ADDRESSING_STYLE = os.getenv("S3_ADDRESSING_STYLE", "path")
+
 S3_PUBLIC_BASE_URL = os.getenv(
     "S3_PUBLIC_BASE_URL",
     os.getenv("MINIO_PUBLIC_BASE_URL", S3_ENDPOINT)
 ).rstrip("/")
+
+MINIO_CONSOLE_BASE_URL = os.getenv("MINIO_CONSOLE_BASE_URL", "").rstrip("/")
 
 _session = boto3.session.Session()
 s3_client = _session.client(
@@ -32,7 +35,16 @@ def guess_content_type(path_or_name: str) -> str:
     return ctype or "application/octet-stream"
 
 def build_public_url(object_key: str) -> str:
-    encoded_key = quote(object_key.lstrip("/"), safe="/")
+    key = object_key.lstrip("/")
+
+    if MINIO_CONSOLE_BASE_URL:
+        encoded_prefix = quote(key, safe="")
+        return (
+            f"{MINIO_CONSOLE_BASE_URL}/api/v1/buckets/{S3_BUCKET}"
+            f"/objects/download?preview=true&prefix={encoded_prefix}&version_id=null"
+        )
+
+    encoded_key = quote(key, safe="/")
     return f"{S3_PUBLIC_BASE_URL}/{S3_BUCKET}/{encoded_key}"
 
 def upload_file(file_path: str, object_name: str | None = None) -> str:
@@ -97,4 +109,4 @@ def ensure_inline_metadata(object_key: str, content_type: str | None = None) -> 
         },
         MetadataDirective="REPLACE",
     )
-    print(f"🛠️  Metadata diperbarui: s3://{S3_BUCKET}/{object_key} -> inline/{content_type}")
+    print(f"🛠️ Metadata diperbarui: s3://{S3_BUCKET}/{object_key} -> inline/{content_type}")
