@@ -64,7 +64,7 @@ def upload_file(file_path: str, object_name: str | None = None) -> str:
             "CacheControl": "public, max-age=31536000"
         },
     )
-    print(f"✅ Upload sukses: s3://{S3_BUCKET}/{object_name} ({content_type})")
+    print(f"Upload sukses: s3://{S3_BUCKET}/{object_name} ({content_type})")
     return object_name
 
 def upload_from_bytes(file_content: bytes, object_name: str, content_type: str) -> str:
@@ -77,7 +77,7 @@ def upload_from_bytes(file_content: bytes, object_name: str, content_type: str) 
             ContentDisposition="inline",
             CacheControl="public, max-age=31536000"
         )
-        print(f"✅ Upload sukses dari bytes: s3://{S3_BUCKET}/{object_name} ({content_type})")
+        print(f"Upload sukses dari bytes: s3://{S3_BUCKET}/{object_name} ({content_type})")
         return object_name
     except Exception as e:
         print(f"ERROR: Gagal mengunggah dari bytes: {e}")
